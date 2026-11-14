@@ -74,64 +74,52 @@ def hernquist_particles(N, a=1., M=1., anisotropy=0., seed=None):
     pos, vel, mass = prof.sample_particles(N, result="pos_vel_m", rpmin=1e-6*a, ramax=1e6*a)
     return ParticleData(pos=pos, mass=mass, vel=vel)
 
-def discodj_particles(res, boxsize=100.):
-    from discodj import DiscoDJ
-    dj = DiscoDJ(dim=3, res=res, boxsize=boxsize)
-    dj = dj.with_timetables()
-    dj = dj.with_linear_ps()
-    dj = dj.with_ics()
-    dj = dj.with_lpt(n_order=1)
-    X, P, a = dj.run_nbody(a_ini=0.02, a_end=1.0, n_steps=10, res_pm=res, stepper="bullfrog")
-    pos = X.reshape(-1,3)
+def discodj_sim(res, boxsize=100., n_steps=16):
+    """Run DISCO-FM locally or inside a shard map (the import remains ``discodj``)."""
+    from discodj import config, sim
 
-    return PosMass(pos=pos, mass=1. / res**3)
+    cfg = config.SimConfig(
+        boxsize=boxsize,
+        ics=config.GeneratedIcs(
+            res=int(res), seed=0, a_ini=0.02, lpt=config.LPT(order=1),
+            multidevice_pad_factor=0.25,
+        ),
+        force=config.PMForce(res=int(res), assignment=config.FFI()),
+        time_stepping=config.RegularSteps(a_end=1., n_steps=n_steps, stepper="bullfrog"),
+    )
+    return sim.run(cfg, output_mode="none")
+discodj_sim.jit = jax.jit(discodj_sim, static_argnames=("res", "boxsize", "n_steps"))
+
+
+def discodj_particles(res, boxsize=100.):
+    part = discodj_sim(res, boxsize, n_steps=10)
+    return PosMass(pos=part.pos.reshape(-1, 3), mass=1. / res**3)
 discodj_particles.jit = jax.jit(discodj_particles, static_argnames=("res", "boxsize"))
 
-def multi_gpu_dj_sim(boxsize = 1000., num_per_device=512**3) -> ParticleData:
-    from discodj import DiscoDJ
-    from discodj.core.scatter_and_gather import ScatterGatherProperties
 
-    def _particle_mass(omega_m: float, boxsize: float, npart: int) -> float:
-        G = 43.007105731706317
-        Hubble = 100.0
-        return 1e10 * omega_m * 3 * Hubble * Hubble / (8 * np.pi * G) * boxsize ** 3 / npart
+def multi_gpu_dj_sim(boxsize=1000., num_per_device=512**3) -> ParticleData:
+    """Return DISCO-FM particles in expanded (device, capacity, 3) layout.
+
+    Preserve each device's live count and padding for subsequent distributed FoF.
+    Positions are in Mpc/h, masses in Msun/h, and velocities are canonical momenta.
+    """
+    from jztree.jax_ext import expanding_shard_map
 
     ndev = jax.device_count()
+    nres = int((np.cbrt(num_per_device * ndev) // ndev) * ndev)
+    mesh = jax.make_mesh((ndev,), ("gpus",), axis_types=(jax.sharding.AxisType.Explicit,))
 
-    nres = np.int64(((np.cbrt(num_per_device * ndev))//ndev)*ndev)
+    def run():
+        # DISCO-FM stores masses in 1e10 Msun/h; these helpers use Msun/h.
+        part = discodj_sim(nres, boxsize)
+        return ParticleData(
+            pos=part.pos, vel=part.vel, mass=part.mass * 1e10,
+            num=part.num if part.num is not None else jnp.int32(part.num_total // ndev),
+            num_total=part.num_total,
+        )
 
-    # print(f"total grid dim {nres}, particles per GPU {np.cbrt(nres**3/ndev):.2f}**3")
-    
-    scat = ScatterGatherProperties(
-        res=nres,
-        res_pm=nres,
-        num_devices=ndev,
-        use_distributed_scatter_gather=True,
-        use_vjp_gather=False,
-        use_vjp_scatter=False,
-        scatter_gather_check=False
-    )
-
-    dj = DiscoDJ(dim=3, res=scat.res, boxsize=boxsize)
-    dj = dj.with_timetables()
-    pkstate = dj.with_linear_ps()
-    ics = dj.with_ics(pkstate, seed=0)
-    lpt_state = dj.with_lpt(ics, n_order=1)
-    sim_ini = dj.with_lpt_ics(lpt_state, n_order=1, a_ini=0.02)
-    X, P, a = dj.run_nbody(
-        sim_ini, a_end=1.0, n_steps=16, res_pm=scat.res_pm, stepper="bullfrog",
-        scatter_gather_props=scat
-    )
-
-    part = ParticleData(
-        pos=X.reshape(-1,3),
-        mass=_particle_mass(0.3, boxsize, nres**3),
-        vel=P.reshape(-1,3),
-        num_total=nres**3
-    )
-
-    return part
-multi_gpu_dj_sim.jit = jax.jit(multi_gpu_dj_sim, static_argnums=(0,1))
+    return expanding_shard_map(run, mesh=mesh)()
+multi_gpu_dj_sim.jit = jax.jit(multi_gpu_dj_sim, static_argnums=(0, 1))
 
 
 # ------------------------------------------------------------------------------------------------ #

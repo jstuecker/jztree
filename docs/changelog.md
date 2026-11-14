@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Update cosmological test and benchmark inputs to DISCO-FM’s functional API.
+  Preserve live counts and padding when passing distributed simulations to FoF,
+  and convert DISCO-FM masses to Msun/h.
+
 * Use local sorting and tree construction for one-device shard maps, avoiding
   unnecessary redistribution, domain adjustment and particle padding requirements.
 

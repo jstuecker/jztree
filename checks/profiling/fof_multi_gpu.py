@@ -43,14 +43,13 @@ def bench_ndev(ndev):
         if ndev > 1:
             boxsize = np.cbrt(n * ndev)*1.
             part = ics.multi_gpu_dj_sim.jit(boxsize=boxsize, num_per_device=n)
-            res["n"].append(len(part.pos))
+            res["n"].append(part.num_total)
 
             def pad(part):
                 part = jz.data.pad_particles(part, int(n*padding))
                 return part
             pad = jz.jax_ext.expanding_shard_map(pad, mesh=mesh, jit=True)
 
-            part = jz.data.expand_particles(part, ndev)
             part = pad(part)
             f = jz.fof.fof_and_catalogue.smap(mesh, jit=True)
             timing = jb.measure(

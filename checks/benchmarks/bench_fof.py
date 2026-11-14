@@ -3,6 +3,7 @@ import jax
 import jax.numpy as jnp
 from dataclasses import replace
 from jztree.config import FofConfig
+from jztree_utils import ics
 from jztree.tree import zsort, build_tree_hierarchy
 from jztree.fof import _fof_dual_walk, _fof_leaf2leaf, fof_labels
 import importlib
@@ -46,22 +47,6 @@ def bench_fof_uniform(jax_bench, pos, N):
 
     jb.measure(fn_jit=fof_labels.jit, part=pos, rlink=rlink, boxsize=boxsize)
 
-def dj_sim(ngrid, boxsize):
-    from discodj import DiscoDJ
-
-    dj = DiscoDJ(dim=3, res=ngrid, boxsize=boxsize)
-    dj = dj.with_timetables()
-    pkstate = dj.with_linear_ps()
-    ics = dj.with_ics(pkstate, seed=0)
-    lpt_state = dj.with_lpt(ics, n_order=1)
-    sim_ini = dj.with_lpt_ics(lpt_state, n_order=1, a_ini=0.02)
-    X, P, a = dj.run_nbody(
-        sim_ini, a_end=1.0, n_steps=16, res_pm=ngrid, stepper="bullfrog"
-    )
-
-    return X, P, a
-dj_sim.jit = jax.jit(dj_sim, static_argnames=("ngrid", "boxsize"))
-
 @pytest.mark.shrink_in_quick(keep_index=3)
 @pytest.mark.skipif(not has_discodj, reason="requires discodj module installed")
 @pytest.mark.skipif(jax.device_count() > 1, reason="broken for multiple devices")
@@ -70,7 +55,7 @@ def bench_fof_cosmo(jax_bench, pos, ngrid):
     jb = jax_bench(jit_rounds=40, jit_warmup=10)
     
     boxsize = 100.
-    pos = dj_sim.jit(ngrid, boxsize)[0].reshape(-1,3)
+    pos = ics.discodj_sim.jit(ngrid, boxsize).pos.reshape(-1, 3)
 
     cfg = FofConfig(alloc_fac_ilist=16)
 

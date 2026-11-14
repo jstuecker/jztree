@@ -18,7 +18,7 @@ mesh = jax.make_mesh((jax.device_count(),), ("gpus",), axis_types=jax.sharding.A
 
 has_discodj = importlib.util.find_spec("discodj") is not None
 if not has_discodj:
-    raise ImportError("This example requires DISCO-DJ with multi-GPU support installed!")
+    raise ImportError("This example requires DISCO-FM with multi-GPU support installed!")
 
 def sim_and_fof(cfg: jz.config.FofConfig):
     ndev = jax.device_count()
@@ -26,7 +26,6 @@ def sim_and_fof(cfg: jz.config.FofConfig):
 
     part = ics.multi_gpu_dj_sim(boxsize, num_per_device=512**3)
     ngrid = int(np.round(np.cbrt(part.num_total)))
-    part = jz.data.expand_particles(part, ndev)
 
     rlink = 0.2 * boxsize / np.cbrt(part.num_total)
 

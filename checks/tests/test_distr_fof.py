@@ -104,6 +104,32 @@ def test_catalogue_vs_single(seed):
     assert cata1.com_pos == pytest.approx(cata2.com_pos, abs=0.01)
     assert cata1.com_inertia_radius == pytest.approx(cata2.com_inertia_radius, abs=0.01)
 
+@pytest.mark.skipif(not has_discodj, reason="requires DISCO-FM (discodj) installed")
+@pytest.mark.skipif(jax.process_count() > 1, reason="Host-array comparisons require a single host")
+def test_discodj_particles():
+    """The DISCO-FM handoff preserves live particles, mass and padded storage."""
+    ndev = jax.device_count()
+    part = jax.block_until_ready(ics.multi_gpu_dj_sim.jit(boxsize=100., num_per_device=16**3))
+    live = np.arange(part.pos.shape[1])[None, :] < np.asarray(part.num)[:, None]
+    pos = np.asarray(part.pos)[live]
+    assert int(np.sum(part.num)) == part.num_total
+    assert len(pos) == part.num_total
+    assert np.all(np.isfinite(pos))
+    assert np.all((pos >= 0.) & (pos < 100.))
+    assert np.all(np.isfinite(np.asarray(part.vel)[live]))
+    assert np.all(np.asarray(part.mass) > 0.)
+    if ndev > 1:
+        assert part.pos.shape[1] * ndev > part.num_total
+
+    if ndev == 1:
+        local = jax.block_until_ready(ics.discodj_sim.jit(16, 100.))
+        np.testing.assert_allclose(pos, local.pos.reshape(-1, 3), atol=1e-4)
+        np.testing.assert_allclose(part.mass[0], local.mass * 1e10)
+        normalized = jax.block_until_ready(ics.discodj_particles.jit(8, 100.))
+        assert len(normalized.pos) * normalized.mass == pytest.approx(1.)
+        assert np.all(np.isfinite(normalized.pos))
+
+
 @pytest.mark.skip_in_quick
 @pytest.mark.skipif(not has_discodj, reason="requires discodj module installed")
 @pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
@@ -112,8 +138,7 @@ def test_discodj_fof():
     ndev = jax.device_count()
     boxsize = 1000.
 
-    part = ics.multi_gpu_dj_sim.jit(num_per_device=128**3)
-    part = expand_particles(part, ndev)
+    part = ics.multi_gpu_dj_sim.jit(boxsize=boxsize, num_per_device=128**3)
 
     rlink = 0.2 * boxsize / np.cbrt(part.num_total)
 
@@ -123,7 +148,7 @@ def test_discodj_fof():
         part = pad_particles(part, int(part.num_total // ndev * 0.5))
         cfg = FofConfig()
         cfg.tree.alloc_fac_nodes = 1.2
-        part_fof, cata = fof_and_catalogue(part, rlink=rlink, boxsize=1000., cfg=cfg)
+        part_fof, cata = fof_and_catalogue(part, rlink=rlink, boxsize=boxsize, cfg=cfg)
         return part_fof, cata
     distr_fof = expanding_shard_map(distr_fof, mesh=mesh, jit=True)
     

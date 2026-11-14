@@ -11,15 +11,8 @@ import jfof.fofkd
 from pytest_jax_bench import JaxBench
 
 def djsim(ngrid, boxsize, pad=0):
-    from discodj import DiscoDJ
-    dj = DiscoDJ(dim=3, res=ngrid, boxsize=boxsize)
-    dj = dj.with_timetables()
-    pk = dj.with_linear_ps()
-    ic = dj.with_ics(pk)
-    lpt = dj.with_lpt(ic, n_order=1)
-    sim_ini = dj.with_lpt_ics(lpt, n_order=1, a_ini=0.02)
-    X, P, a = dj.run_nbody(sim_ini, a_end=1.0, n_steps=10, res_pm=ngrid, stepper="bullfrog")
-    pos = X.reshape(-1,3) % boxsize
+    from jztree_utils import ics
+    pos = ics.discodj_particles(ngrid, boxsize).pos
     if pad > 0:
         pos = jnp.pad(pos, ((0,pad), (0,0)), constant_values=boxsize+1.)
     return pos
