@@ -7,7 +7,8 @@ import importlib
 has_jaxkd = (importlib.util.find_spec("jaxkd") is not None) and (importlib.util.find_spec("jaxkd_cuda") is not None)
 
 @pytest.mark.shrink_in_quick(keep_index=1)
-@pytest.mark.parametrize("npart", [int(1e5), int(1e6), int(3e6), int(3e7)])
+# The 3e7 case exceeds the memory budget on an 8 GiB GPU.
+@pytest.mark.parametrize("npart", [int(1e5), int(1e6), int(3e6)])
 def bench_knn_steps(jax_bench, pos):
     k = 16
     cfg = jz.config.KNNConfig()
