@@ -157,16 +157,14 @@ __global__ void NodeFof_Link_Count_Insert(
                     tvec r2max = bounds_maxdist2<dim,tvec>(lT, nodeQ, boxsize);
                     tvec r2min = bounds_mindist2<dim,tvec>(lT, nodeQ, boxsize);
 
-                    tvec L2 =  (lT.upper - lT.lower).norm2();
-                    
-                    // Check whether we are guaranteed to be linked
-                    if(max(r2max, L2) <= r2link) {
-                        // The max(..., L2) handles a very rare scenario where r2max < L2 of the
-                        // target node and only r2max < r2link. (This can happen if lQ is very small 
-                        // and close). In this scenario nodeT would be linked with itself, but only 
-                        // thanks to the existence of lQ and the self-linkedness of lT would not 
-                        // be properly detected in NodeToChildLabel. To deal with this we simply add
-                        // our node also to the interaction list and resolve it at the child-level 
+                    tvec L2T = (lT.upper - lT.lower).norm2();
+                    tvec L2Q = (nodeQ.upper - nodeQ.lower).norm2();
+
+                    // Either node may become the union root. Label propagation
+                    // recognizes a self-linked root from its own diameter, so
+                    // both nodes must satisfy that condition. Otherwise retain
+                    // the interaction and resolve its links at the child level.
+                    if(max(r2max, max(L2T, L2Q)) <= r2link) {
 
                         if(pass == 0)
                             link_roots(node_igroup, inodeQ, inodeT);
