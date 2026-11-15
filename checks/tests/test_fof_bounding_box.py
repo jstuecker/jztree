@@ -20,12 +20,9 @@ def canonical(labels):
     return first[inverse]
 
 
-@pytest.mark.parametrize('dim,dtype', [(3, jnp.float32),
-    pytest.param(2, jnp.float64, marks=pytest.mark.skip_in_quick)])
-@pytest.mark.parametrize('kind', ['uniform', 'coincident', 'periodic',
-    pytest.param('clusters', marks=pytest.mark.skip_in_quick),
-    pytest.param('flat', marks=pytest.mark.skip_in_quick),
-    pytest.param('threshold', marks=pytest.mark.skip_in_quick)])
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('dim,dtype', [(3, jnp.float32), (2, jnp.float64)])
+@pytest.mark.parametrize('kind', ['uniform', 'coincident', 'periodic', 'clusters', 'flat', 'threshold'])
 def test_fof_reference(dtype, dim, kind):
     with jax.enable_x64():
         rng = np.random.default_rng(19)
