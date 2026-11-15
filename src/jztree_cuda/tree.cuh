@@ -10,6 +10,16 @@
 /*                                      DetectLeafBoundaries                                      */
 /* ---------------------------------------------------------------------------------------------- */
 
+// Topological tie-break only: actual node geometry still uses positions.
+template<int dim, typename T>
+__device__ __forceinline__ int topology_level(const Vec<dim,T>& a, const Vec<dim,T>& b, int ia, int ib) {
+    bool equal = true;
+    #pragma unroll
+    for (int k=0; k<dim; ++k)
+        equal &= a[k] == b[k] && signbit(a[k]) == signbit(b[k]);
+    return equal ? -10000 + 32 - __clz((unsigned)(ia ^ ib)) : msb_diff_level<dim,T>(a,b);
+}
+
 template<int dim, typename tvec>
 __global__ void FlagLeafBoundaries(
     const Vec<dim,tvec>* posz,
@@ -51,7 +61,7 @@ __global__ void FlagLeafBoundaries(
             types[i] = 0;
         }
         else {
-            level[i] = msb_diff_level<dim,tvec>(posz[ipart], posz[ipart + 1]);
+            level[i] = topology_level<dim,tvec>(posz[ipart], posz[ipart + 1], ipart, ipart+1);
             if(num_types > 1)
                 types[i] = ptype[ipart];
             else
@@ -93,7 +103,7 @@ __global__ void FlagLeafBoundaries(
 
     if (node_idx < size_part + 1) {
         split_flags[node_idx] = is_split;
-        lvl[node_idx] = mylevel;
+        lvl[node_idx] = (node_idx > 0 && node_idx < nump) ? msb_diff_level<dim,tvec>(posz[node_idx-1], posz[node_idx]) : mylevel;
     }
 }
 
@@ -144,9 +154,9 @@ __global__ void FindNodeBoundaries(
 
     // Our node includes at least [idx-1, idx] and it goes up to the left until a
     // point has a level difference that is larger han target_level:
-    target_level = msb_diff_level<dim,tvec>(p1, p2);
+    target_level = topology_level<dim,tvec>(p1, p2, idx-1, idx);
 
-    if(msb_diff_level<dim,tvec>(pos_in[0], p2) <= target_level) {
+    if(topology_level<dim,tvec>(pos_in[0], p2, 0, idx) <= target_level) {
         // Node goes until left-domain boundary... We have no left parent
         lbound = 0;
         lvl_left = lvl_max; // larger than any possible level
@@ -157,20 +167,20 @@ __global__ void FindNodeBoundaries(
         lvl_left = lvl_max;
         while (ibefore+1 < iinside) {
             int itest = (ibefore + iinside) / 2;
-            lvl_left = msb_diff_level<dim,tvec>(pos_in[itest], p2);
+            lvl_left = topology_level<dim,tvec>(pos_in[itest], p2, itest, idx);
             if (lvl_left > target_level) {
                 ibefore = itest;
             } else {
                 iinside = itest;
             }
         }
-        lvl_left = msb_diff_level<dim,tvec>(p1, pos_in[ibefore]);
+        lvl_left = topology_level<dim,tvec>(p1, pos_in[ibefore], idx-1, ibefore);
         lbound = iinside;
     }
 
 
     // Now find the right side parent
-    if(msb_diff_level<dim,tvec>(p1, pos_in[n-1]) <= target_level)
+    if(topology_level<dim,tvec>(p1, pos_in[n-1], idx-1, n-1) <= target_level)
     {
         rbound = n;
         lvl_right = lvl_max;
@@ -181,7 +191,7 @@ __global__ void FindNodeBoundaries(
         lvl_right = lvl_max;
         while (iinside+1 < iafter) {
             int itest = (iinside + iafter) / 2;
-            lvl_right = msb_diff_level<dim,tvec>(p1, pos_in[itest]);
+            lvl_right = topology_level<dim,tvec>(p1, pos_in[itest], idx-1, itest);
             if (lvl_right > target_level) {
                 iafter = itest;
             } else {
@@ -193,7 +203,7 @@ __global__ void FindNodeBoundaries(
         lvl_right = msb_diff_level<dim,tvec>(p1, pos_in[rbound]);
     }
 
-    nodes_levels[idx] = target_level;
+    nodes_levels[idx] = msb_diff_level<dim,tvec>(p1, p2);
     nodes_lbound[idx] = lbound;
     nodes_rbound[idx] = rbound;
 }
