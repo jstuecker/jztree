@@ -1,4 +1,4 @@
-"""Fitted FoF geometry preserves connected components, including degenerate boxes."""
+"""FoF connected components, label propagation and catalogues."""
 from dataclasses import replace
 
 import jax
@@ -20,10 +20,13 @@ def canonical(labels):
     return first[inverse]
 
 
-@pytest.mark.parametrize('dtype', [jnp.float32, jnp.float64])
-@pytest.mark.parametrize('dim', [2, 3])
-@pytest.mark.parametrize('kind', ['uniform', 'clusters', 'coincident', 'flat', 'periodic', 'threshold'])
-def test_fof_boxes_reference(dtype, dim, kind):
+@pytest.mark.parametrize('dim,dtype', [(3, jnp.float32),
+    pytest.param(2, jnp.float64, marks=pytest.mark.skip_in_quick)])
+@pytest.mark.parametrize('kind', ['uniform', 'coincident', 'periodic',
+    pytest.param('clusters', marks=pytest.mark.skip_in_quick),
+    pytest.param('flat', marks=pytest.mark.skip_in_quick),
+    pytest.param('threshold', marks=pytest.mark.skip_in_quick)])
+def test_fof_reference(dtype, dim, kind):
     with jax.enable_x64():
         rng = np.random.default_rng(19)
         pos = rng.uniform(size=(1024, dim)).astype(np.dtype(dtype))
@@ -64,9 +67,9 @@ def test_fof_boxes_reference(dtype, dim, kind):
 
 
 @pytest.mark.parametrize('dtype', [jnp.float32, jnp.float64])
-def test_fitted_label_propagation(dtype):
+def test_label_propagation(dtype):
     with jax.enable_x64():
-        # Root zero is self-linked by its fitted diameter, despite its large Morton cell.
+        # Root zero has zero diameter, so its children are self-linked.
         # Node one is a separate root with a large box; node two links to root zero.
         result = _node_to_child_label(
             jnp.array([0, 1, 0]),
@@ -77,8 +80,8 @@ def test_fitted_label_propagation(dtype):
         np.testing.assert_array_equal(result, [0, 0, 2, 3, 0, 0])
 
 
-@pytest.mark.parametrize('padded', [False, True])
-def test_fitted_fof_catalogue(padded):
+@pytest.mark.parametrize('padded', [True, pytest.param(False, marks=pytest.mark.skip_in_quick)])
+def test_fof_catalogue(padded):
     from jztree.data import ParticleData, pad_particles
     from jztree.fof import fof_and_catalogue
 

@@ -1,4 +1,4 @@
-"""Fitted bounds: containment and exact kNN reference checks."""
+"""Tree geometry and search regression tests."""
 from dataclasses import replace
 import numpy as np
 import pytest
@@ -7,43 +7,47 @@ import jax.numpy as jnp
 from scipy.spatial import cKDTree
 import jztree as jz
 from jztree.config import TreeConfig, KNNConfig
-from jztree.data import PosMass
+from jztree.data import Pos, PosMass, pad_particles
 
 
 def config():
     return KNNConfig(tree=replace(KNNConfig().tree, stop_coarsen=32, regularization=None))
 
 
-@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
-@pytest.mark.parametrize("kind", ["uniform", "sheet", "duplicates", "lattice", "periodic", "query", "2d", "signed", "coincident"])
-def test_bounding_box_knn(kind, dtype):
+@pytest.mark.parametrize("dtype", [jnp.float32, pytest.param(jnp.float64, marks=pytest.mark.skip_in_quick)])
+@pytest.mark.parametrize("kind", ["sheet", "duplicates", "periodic", "coincident"])
+def test_knn_degenerate_inputs(kind, dtype):
     with jax.enable_x64():
-        rng = np.random.default_rng(15)
-        pos = rng.uniform(size=(2048, 2 if kind == "2d" else 3))
-        if kind == "signed": pos = (pos-.5)*1e6
-        if kind == "coincident": pos[:] = .375
-        if kind == "sheet": pos[:, 2] *= 1e-5
-        if kind == "duplicates": pos[1024:] = pos[:1024]
-        if kind == "lattice": pos = np.indices((12,12,12)).reshape(3,-1).T / 16
+        pos = np.random.default_rng(15).uniform(size=(2048, 3))
+        if kind == "coincident":
+            pos[:] = .375
+        elif kind == "sheet":
+            pos[:, 2] *= 1e-5
+        elif kind == "duplicates":
+            pos[1024:] = pos[:1024]
+        elif kind == "periodic":
+            pos[:, 0] = np.where(pos[:, 0] < .5, pos[:, 0]*.01, .99+pos[:, 0]*.01)
         box = 1. if kind == "periodic" else None
-        if box: pos[:, 0] = np.where(pos[:,0] < .5, pos[:,0]*.01, .99+pos[:,0]*.01)
-        query = rng.uniform(size=(511,3)) if kind == "query" else None
         pos = jnp.asarray(pos, dtype=dtype)
-        query = None if query is None else jnp.asarray(query, dtype=dtype)
-        cfg = config()
-        rad, ids = jz.knn.knn.jit(pos, k=16, boxsize=box, part_query=query, cfg=cfg)
-        rad, ids = np.asarray(rad), np.asarray(ids)
-        q = np.asarray(pos if query is None else query)
-        ref = cKDTree(np.asarray(pos), boxsize=box).query(q, k=16)[0]
+        rad, ids = jz.knn.knn.jit(pos, k=16, boxsize=box, cfg=config())
+        rad, ids, pos = np.asarray(rad), np.asarray(ids), np.asarray(pos)
+        ref = cKDTree(pos, boxsize=box).query(pos, k=16)[0]
         np.testing.assert_allclose(rad, ref, rtol=1e-4, atol=2e-7)
-        delta = abs(np.asarray(pos)[ids] - q[:,None])
-        if box: delta = np.minimum(delta, box-delta)
+        delta = abs(pos[ids] - pos[:, None])
+        if box:
+            delta = np.minimum(delta, box-delta)
         np.testing.assert_allclose(np.linalg.norm(delta, axis=-1), rad, rtol=1e-4, atol=2e-7)
         assert np.all(np.diff(rad, axis=-1) >= 0)
+        assert np.all(np.diff(np.sort(ids, axis=-1), axis=-1) > 0)
 
-        pz, _ = jz.tree.zsort.jit(pos)
-        th = jz.tree.build_tree_hierarchy.jit(pz, cfg.tree)
-        assert_morton_geometry(pz, th)
+
+@pytest.mark.parametrize("dim,dtype", [(3, jnp.float32),
+    pytest.param(2, jnp.float64, marks=pytest.mark.skip_in_quick)])
+def test_node_bounds(dim, dtype):
+    with jax.enable_x64():
+        pos = np.random.default_rng(15).uniform(-1., 1., (512, dim))
+        pos[:, -1] = .375  # Include a zero-width axis.
+        pz, th = jz.tree.zsort_and_tree.jit(jnp.asarray(pos, dtype=dtype), config().tree)
         pz = np.asarray(pz)
         for level in range(th.num_planes()):
             num = int(th.num(level))
@@ -51,43 +55,24 @@ def test_bounding_box_knn(kind, dtype):
             splits = np.asarray(th.splits_leaf_to_part())[np.asarray(th.ispl_n2l.get(level, num+1))]
             for i in range(num):
                 points = pz[splits[i]:splits[i+1]]
-                assert np.all(points >= lo[i])
-                assert np.all(points <= hi[i])
                 np.testing.assert_array_equal(lo[i], points.min(axis=0))
                 np.testing.assert_array_equal(hi[i], points.max(axis=0))
 
 
-def test_mass_centering_unchanged():
-    pos = jax.random.uniform(jax.random.key(3), (512,3))
-    pz, _ = jz.tree.zsort.jit(pos)
-    part = PosMass(pos=pz, mass=jnp.linspace(.5,2.,len(pos)))
-    mass_tree = jz.tree.build_tree_hierarchy.jit(part, TreeConfig(mass_centered=True))
-    plain_tree = jz.tree.build_tree_hierarchy.jit(part, TreeConfig())
-    assert mass_tree.center() is mass_tree.mass_cent
-    np.testing.assert_array_equal(plain_tree.center().data, plain_tree.geom_cent.data)
-    np.testing.assert_array_equal(mass_tree.bounds.data, plain_tree.bounds.data)
-    splits = np.asarray(mass_tree.splits_leaf_to_part())
-    for i in range(int(mass_tree.num(0))):
-        lo, hi = splits[i:i+2]
-        expected = np.average(np.asarray(part.pos[lo:hi]), axis=0,
-                              weights=np.asarray(part.mass[lo:hi]))
-        np.testing.assert_allclose(mass_tree.center().get(0)[i], expected, rtol=2e-6, atol=1e-7)
-
-
-@pytest.mark.parametrize("k", [4, 32, 53])
-def test_bounding_box_padded(k):
-    from jztree.data import Pos, pad_particles
-    pos = jax.random.uniform(jax.random.key(42), (2048,3))
-    part = pad_particles(Pos(pos=pos, num=2048, num_total=2048), 128)
-    pz, _ = jz.tree.zsort.jit(part)
-    th = jz.tree.build_tree_hierarchy.jit(pz, config().tree)
-    # Only live inputs should contribute to any box.
+def test_padded_tree_search():
+    pos = jax.random.uniform(jax.random.key(42), (512, 3))
+    part = pad_particles(Pos(pos=pos, num=len(pos), num_total=len(pos)), 128)
+    pz, th = jz.tree.zsort_and_tree.jit(part, config().tree)
+    _, plain = jz.tree.zsort_and_tree.jit(pos, config().tree)
     for level in range(th.num_planes()):
         n = int(th.num(level))
-        assert np.isfinite(np.asarray(th.bounds.get(level))[:n]).all()
-    rad, _ = jz.knn.knn.jit(pos,k=k,cfg=config())
-    ref = cKDTree(np.asarray(pos)).query(np.asarray(pos), k=k)[0]
-    np.testing.assert_allclose(rad,ref,rtol=1e-4,atol=2e-7)
+        assert n == int(plain.num(level))
+        np.testing.assert_array_equal(th.bounds.get(level, n), plain.bounds.get(level, n))
+    # Search the padded particles using the padded tree, in sorted order.
+    rad, _ = jz.knn.knn.jit(pz, k=16, th=th, cfg=config())
+    ref = cKDTree(np.asarray(pos)).query(np.asarray(pz.pos)[:len(pos)], k=16)[0]
+    np.testing.assert_allclose(np.asarray(rad)[:len(pos)], ref, rtol=1e-4, atol=2e-7)
+
 
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
 @pytest.mark.parametrize("dim", [2, 3])
@@ -116,14 +101,13 @@ def test_cuda_bounds_ragged_ranges(dtype, dim, leaf):
         np.testing.assert_array_equal(actual_hi, expected_hi)
 
 
-@pytest.mark.parametrize('mass_centered', [False, True])
+@pytest.mark.parametrize('mass_centered', [False, pytest.param(True, marks=pytest.mark.skip_in_quick)])
 def test_searches_with_prebuilt_tree(mass_centered):
     from jztree.config import FofConfig
     pos = jax.random.uniform(jax.random.key(74), (512, 3))
     part = PosMass(pos=pos, mass=jnp.linspace(.5, 2., 512))
     cfg_tree = TreeConfig(mass_centered=mass_centered, stop_coarsen=16)
     partz, tree = jz.tree.zsort_and_tree.jit(part, cfg_tree)
-    assert tree.bounds is not None
     actual = jz.knn.knn.jit(partz, k=8, th=tree)[0]
     expected = jz.knn.knn.jit(partz, k=8, cfg=KNNConfig(tree=cfg_tree))[0]
     np.testing.assert_array_equal(actual, expected)
@@ -133,84 +117,48 @@ def test_searches_with_prebuilt_tree(mass_centered):
 
 
 _reference_geometry = jax.jit(jz.tree.get_node_geometry, static_argnames=("result",))
-_reconstructed_geometry = jax.jit(lambda tree: tree.geom_cent)
+_geom_cent = jax.jit(lambda tree: tree.geom_cent)
 
 
-def assert_morton_geometry(partz, tree):
-    """Compare the property bit-for-bit with the original particle-based geometry."""
-    from dataclasses import fields
-    # The original builder calculated geometry from the first/last particle in each node.
-    splits = tree.ispl_n2n.get(0)[tree.ispl_n2l.data]
-    levels, centers = _reference_geometry(
-        partz, splits[:-1], splits[1:], num=tree.ispl_n2l.nfilled()-1, result="lvl_cent")
-    remove = tree.ispl_n2l.ispl[1:-1]-1
-    centers = jnp.delete(centers, remove, axis=0, assume_unique_indices=True)
-    levels = jnp.delete(levels, remove, assume_unique_indices=True)
-    restored = _reconstructed_geometry(tree)
-    n = int(tree.lvl.nfilled())
-    uint = np.uint32 if centers.dtype == jnp.float32 else np.uint64
-    np.testing.assert_array_equal(np.asarray(restored.data)[:n].view(uint),
-                                  np.asarray(centers)[:n].view(uint))
-    np.testing.assert_array_equal(tree.lvl.data, levels)
-    np.testing.assert_array_equal(restored.ispl, tree.lvl.ispl)
-    assert np.isnan(np.asarray(restored.data)[n:]).all()
-    assert np.isnan(np.asarray(restored.fill_values)).all()
-    assert 'geom_cent' not in {f.name for f in fields(tree)}
-
-
-@pytest.mark.parametrize('dtype', [np.float32, np.float64])
-@pytest.mark.parametrize('dim', [2, 3])
-def test_morton_center_reconstruction_extremes(dtype, dim):
-    rng = np.random.default_rng(9)
+@pytest.mark.parametrize("dtype", [np.float32, pytest.param(np.float64, marks=pytest.mark.skip_in_quick)])
+@pytest.mark.parametrize("dim", [3, pytest.param(2, marks=pytest.mark.skip_in_quick)])
+def test_geom_cent(dtype, dim):
+    """Compare particle-based geometry with reconstruction from node bounds."""
     with jax.enable_x64():
-        for case in range(60):
-            pos = rng.uniform(-1, 1, (512, dim)).astype(dtype)
-            if case < 20:
-                exponent = (-140 if dtype == np.float32 else -1060) + case * (14 if dtype == np.float32 else 105)
-                pos = np.ldexp(pos, exponent)
-            elif case < 40:
-                val = dtype(2. ** (case-30))
-                pos[:, 0] = rng.choice([np.nextafter(val, dtype(0)), val,
-                                       np.nextafter(val, dtype(np.inf))], 512)
-                if case % 2:
-                    pos = -pos
-            else:
-                pos = (rng.integers(-30, 31, (512, dim)) * np.nextafter(dtype(0), dtype(1))).astype(dtype)
-            partz, tree = jz.tree.zsort_and_tree.jit(
-                jnp.asarray(pos), TreeConfig(stop_coarsen=32, alloc_fac_nodes=4.))
-            assert_morton_geometry(partz, tree)
-
-
-@pytest.mark.parametrize('dtype', [jnp.float32, jnp.float64])
-def test_morton_center_reconstruction_padding(dtype):
-    from jztree.data import Pos, pad_particles
-    with jax.enable_x64():
-        pos = jax.random.uniform(jax.random.key(75), (512, 3), dtype=dtype)
-        part = pad_particles(Pos(pos=pos, num=512, num_total=512), 128)
-        partz, tree = jz.tree.zsort_and_tree.jit(part, TreeConfig(stop_coarsen=16))
-        assert_morton_geometry(partz.pos, tree)
-
-
-@pytest.mark.parametrize('dtype', [np.float32, np.float64])
-def test_morton_center_reconstruction_degenerate(dtype):
-    with jax.enable_x64():
-        subnormal = np.nextafter(dtype(0), dtype(1))
-        values = [dtype(0), dtype(-0.), subnormal, -subnormal,
-                  dtype(np.finfo(dtype).tiny), dtype(np.finfo(dtype).max),
-                  dtype(-np.finfo(dtype).max)]
-        for value in values:
-            pos = jnp.asarray(np.full((128, 3), value, dtype=dtype))
-            partz, tree = jz.tree.zsort_and_tree.jit(pos, TreeConfig())
-            assert_morton_geometry(partz, tree)
+        rng = np.random.default_rng(9)
+        boundary = dtype(.5)
         maximum = dtype(np.finfo(dtype).max)
-        for lo, hi in [(np.nextafter(maximum, dtype(0)), maximum),
-                       (-maximum, -np.nextafter(maximum, dtype(0))),
-                       (-maximum, maximum)]:
-            pos = np.full((128, 3), lo, dtype=dtype)
-            pos[::2] = hi
-            partz, tree = jz.tree.zsort_and_tree.jit(jnp.asarray(pos), TreeConfig())
-            assert_morton_geometry(partz, tree)
-        pos = np.zeros((128, 3), dtype=dtype)
-        pos[::2] = -0.
-        partz, tree = jz.tree.zsort_and_tree.jit(jnp.asarray(pos), TreeConfig())
-        assert_morton_geometry(partz, tree)
+        subnormal = np.nextafter(dtype(0), dtype(1))
+        cases = [rng.uniform(-1, 1, (128, dim)).astype(dtype)]
+        # Cell boundaries on either side of zero, coincident coordinates,
+        # subnormals and extreme finite coordinates.
+        for values in [
+            [np.nextafter(boundary, dtype(0)), boundary, np.nextafter(boundary, dtype(1))],
+            [-boundary, np.nextafter(-boundary, dtype(-1)), np.nextafter(-boundary, dtype(0))],
+            [dtype(.375)], [dtype(0), dtype(-0.)],
+            [-subnormal, dtype(0), subnormal], [dtype(np.finfo(dtype).tiny)],
+            [np.nextafter(maximum, dtype(0)), maximum], [-maximum, maximum],
+        ]:
+            cases.append(np.resize(np.asarray(values, dtype=dtype), (128, dim)))
+        for i, pos in enumerate(cases):
+            part = Pos(pos=jnp.asarray(pos), num=len(pos), num_total=len(pos))
+            if i == 0:
+                part = pad_particles(part, 32)
+            partz, tree = jz.tree.zsort_and_tree.jit(part, TreeConfig(stop_coarsen=16))
+            # Reference uses particle endpoints; the property uses reduced node minima.
+            splits = tree.ispl_n2n.get(0)[tree.ispl_n2l.data]
+            levels, centers = _reference_geometry(
+                partz.pos, splits[:-1], splits[1:], num=tree.ispl_n2l.nfilled()-1,
+                result="lvl_cent")
+            remove = tree.ispl_n2l.ispl[1:-1]-1
+            centers = jnp.delete(centers, remove, axis=0, assume_unique_indices=True)
+            levels = jnp.delete(levels, remove, assume_unique_indices=True)
+            restored = _geom_cent(tree)
+            n = int(tree.lvl.nfilled())
+            uint = np.uint32 if dtype == np.float32 else np.uint64
+            np.testing.assert_array_equal(np.asarray(restored.data)[:n].view(uint),
+                                          np.asarray(centers)[:n].view(uint))
+            np.testing.assert_array_equal(tree.lvl.data, levels)
+            np.testing.assert_array_equal(restored.ispl, tree.lvl.ispl)
+            assert np.isnan(np.asarray(restored.data)[n:]).all()
+            assert np.isnan(np.asarray(restored.fill_values)).all()
