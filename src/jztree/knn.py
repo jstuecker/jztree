@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig
-from .data import BoundsNum, InteractionList, PosId, TreeHierarchy, RankIdx
+from .data import KnnNodeData, InteractionList, PosId, TreeHierarchy, RankIdx
 from .data import Pos, RankIdx, get_pos, get_num, get_num_total
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
@@ -64,7 +64,7 @@ _knn_leaf2leaf.jit = jax.jit(_knn_leaf2leaf, static_argnames=("k", "boxsize"))
 def _knn_node2node_ilist(
         ilist: InteractionList,
         spl_parent: jax.Array,
-        node_data: BoundsNum,
+        node_data: KnnNodeData,
         k: int = 32,
         boxsize: float = 0.) -> InteractionList:
     boxsize = 0. if boxsize is None else boxsize
@@ -166,7 +166,7 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
         
         parent_spl = spl_n2n.get(level+1, size+1)
 
-        node_data = BoundsNum(
+        node_data = KnnNodeData(
             bounds=th.bounds.get(level, size),
             npart=th.npart(level, size=size, ptype=0)
         )

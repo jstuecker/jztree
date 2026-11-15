@@ -223,7 +223,7 @@ class PosLvl():
 
 @jax.tree_util.register_dataclass
 @dataclass(slots=True, kw_only=True)
-class BoundsNum:
+class KnnNodeData:
     bounds: jax.Array
     npart: jax.Array
 
