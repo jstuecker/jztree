@@ -744,16 +744,25 @@ def _fof_catalogue_from_groups(
     part_gr_idx = jnp.where(part_valid, part_gr_idx, size_cata+1)
 
     def sum_particles(val, invalid_val=0):
-        gr_val = jnp.zeros((size_cata+1,) + val.shape[1:], val.dtype)
-        gr_val = gr_val.at[part_gr_idx].add(val)
-        valid = gr_valid.reshape((size_cata+1,) + (1,) * (gr_val.ndim-1))
-        gr_val = jnp.where(valid, gr_val, invalid_val)
-        if not in_smap: return gr_val
-        # Correct the last group by adding segments on other tasks
-        dev_mask = (np.arange(ndev) == first_group_rank).reshape((-1,) + (1,) * (gr_val.ndim-1))
-        send_val = jnp.where(dev_mask, gr_val[0], 0)
-        add_last_val = jax.lax.all_to_all(send_val, axis_name, 0, 0, tiled=True)
-        return gr_val.at[ngroups].add(jnp.sum(add_last_val, axis=0))
+        # A large group can contain millions of particles. Float32 scatter-adds
+        # accumulate substantial rounding error and make catalogues depend on
+        # the partition across devices. Accumulate locally and across ranks in
+        # float64, then preserve the public result dtype.
+        result_dtype = val.dtype
+        with jax.enable_x64():
+            if jnp.issubdtype(val.dtype, jnp.floating):
+                val = val.astype(jnp.float64)
+            gr_val = jnp.zeros((size_cata+1,) + val.shape[1:], val.dtype)
+            gr_val = gr_val.at[part_gr_idx].add(val)
+            valid = gr_valid.reshape((size_cata+1,) + (1,) * (gr_val.ndim-1))
+            gr_val = jnp.where(valid, gr_val, invalid_val)
+            if in_smap:
+                # Correct the last group by adding segments on other tasks.
+                dev_mask = (np.arange(ndev) == first_group_rank).reshape((-1,) + (1,) * (gr_val.ndim-1))
+                send_val = jnp.where(dev_mask, gr_val[0], 0)
+                add_last_val = jax.lax.all_to_all(send_val, axis_name, 0, 0, tiled=True)
+                gr_val = gr_val.at[ngroups].add(jnp.sum(add_last_val, axis=0))
+            return gr_val.astype(result_dtype)
     def get_gr_prop(val):
         if not in_smap: return val
         last_val = jax.lax.all_gather(val[ngroups], axis_name)

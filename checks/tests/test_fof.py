@@ -312,3 +312,18 @@ def test_wide_source_node_link(dtype):
         points = jnp.array([[0., 0., 0.], [.02, 0., 0.], [.01, 0., 0.]], dtype=dtype)
         labels = _fof_leaf2leaf.jit(leaves, interactions, points, rlink=.011)
         np.testing.assert_array_equal(canonical(np.asarray(labels)), np.zeros(3, dtype=int))
+
+
+def test_large_catalogue_accumulation():
+    """A million identical contributions must retain float32 output accuracy."""
+    from jztree.fof import _fof_catalogue_from_groups
+    n = 1_000_000
+    pos = jnp.zeros((n, 3), dtype=jnp.float32).at[:, 0].set(1.1).at[0, 0].set(0.)
+    part = ParticleData(pos=pos, mass=jnp.array(1., dtype=jnp.float32))
+    counts = jnp.zeros(n, dtype=jnp.int32).at[0].set(n)
+    catalogue = jax.jit(lambda p, c:
+        _fof_catalogue_from_groups(p, c, size_cata=1))(part, counts)
+    expected = float(np.float32(1.1)) * (n - 1) / n
+    assert catalogue.com_pos.dtype == jnp.float32
+    np.testing.assert_allclose(np.asarray(catalogue.com_pos[0]),
+                               [expected, 0., 0.], rtol=0., atol=2e-7)
