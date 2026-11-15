@@ -21,6 +21,7 @@ Homepage = "https://jstuecker.github.io/jztree/"
 Issues = "https://github.com/jstuecker/jztree/issues"
 
 [tool.scikit-build]
+wheel.packages = ["src/jztree", "src/jztree_utils"]
 cmake.version = ">=3.24"
 build-dir = "build"
 logging.level = "INFO"
