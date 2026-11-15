@@ -189,8 +189,10 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
         
         return ilist, counts.at[level].set(ilist.ispl[-1])
 
+    # Interaction counts vary between devices, including the initial loop carry.
+    counts = pcast_like(jnp.zeros(nlevels, dtype=jnp.int32), th.lvl.data)
     ilist, counts = jax.lax.fori_loop(0, nlevels, handle_level,
-        (ilist, jnp.zeros(nlevels, dtype=jnp.int32)), unroll=True)
+        (ilist, counts), unroll=True)
     return (ilist, counts) if return_counts else ilist
 _knn_dual_walk.jit = jax.jit(_knn_dual_walk, static_argnames=["k", "boxsize", "alloc_fac_ilist", "return_counts"])
 _knn_dual_walk.smap = shard_map_constructor(_knn_dual_walk,
