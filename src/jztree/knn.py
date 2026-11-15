@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig
-from .data import PosHalfExtNum, InteractionList, PosId, TreeHierarchy, RankIdx
+from .data import BoundsNum, InteractionList, PosId, TreeHierarchy, RankIdx
 from .data import Pos, RankIdx, get_pos, get_num, get_num_total
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
@@ -64,12 +64,12 @@ _knn_leaf2leaf.jit = jax.jit(_knn_leaf2leaf, static_argnames=("k", "boxsize"))
 def _knn_node2node_ilist(
         ilist: InteractionList,
         spl_parent: jax.Array,
-        node_data: PosHalfExtNum,
+        node_data: BoundsNum,
         k: int = 32,
         boxsize: float = 0.) -> InteractionList:
     boxsize = 0. if boxsize is None else boxsize
 
-    dtype = node_data.pos.dtype
+    dtype = node_data.bounds.dtype
     assert dtype in (jnp.float32, jnp.float64)
 
     assert ilist.ispl.shape[0] == spl_parent.shape[0], "Should both correspond to no. of nodes+1"
@@ -80,8 +80,7 @@ def _knn_node2node_ilist(
     spl_parent = jnp.asarray(spl_parent, dtype=jnp.int32)
     nodes_npart = jnp.asarray(node_data.npart, dtype=jnp.int32)
 
-    size = len(node_data.pos)
-    node_geometry = node_data.pos_halfext()
+    size = len(node_data.bounds)
 
     outputs = (
         jax.ShapeDtypeStruct((size,), jnp.float32), # radii buffer (temporary)
@@ -91,9 +90,9 @@ def _knn_node2node_ilist(
     )
 
     radii, ispl, il, ilr2 = jax.ffi.ffi_call("KnnNode2Node", outputs)(
-        ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_geometry, nodes_npart,
+        ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_data.bounds, nodes_npart,
         k=np.int32(k), blocksize_fill=np.uint64(32), blocksize_sort=np.uint64(64),
-        boxsize=np.float32(boxsize), dim=np.int32(node_data.pos.shape[-1])
+        boxsize=np.float32(boxsize), dim=np.int32(node_data.bounds.shape[-1] // 2)
     )
 
     # Mark as varying per process if input is varying
@@ -167,9 +166,8 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
         
         parent_spl = spl_n2n.get(level+1, size+1)
 
-        node_data = PosHalfExtNum(
-            pos=th.bbox_cent.get(level, size),
-            halfext=th.bbox_halfext.get(level, size),
+        node_data = BoundsNum(
+            bounds=th.bounds.get(level, size),
             npart=th.npart(level, size=size, ptype=0)
         )
 

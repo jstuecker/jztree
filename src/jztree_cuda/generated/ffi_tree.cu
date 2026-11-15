@@ -640,36 +640,30 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 ffi::Error ReduceNodeBoundsFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer isplit,
-    ffi::AnyBuffer lower,
-    ffi::AnyBuffer upper,
+    ffi::AnyBuffer data,
     ffi::AnyBuffer num_nodes,
-    ffi::Result<ffi::AnyBuffer> lower_out,
-    ffi::Result<ffi::AnyBuffer> upper_out,
+    ffi::Result<ffi::AnyBuffer> bounds_out,
     bool leaf,
+    int dim,
     size_t block_size
 ) {
     int size_nodes = isplit.element_count() - 1;
 
-    int dim = lower.dimensions()[1];
-    DT tvec = lower.element_type();
+    DT tvec = data.element_type();
     dim3 blockDim(block_size);
     dim3 gridDim(div_ceil(size_nodes, leaf ? block_size / 32 : block_size));
     size_t smem = 0;
 
     // Build a bundled argument list for cudaLaunchKernel
     void* isplit_arg = isplit.untyped_data();
-    void* lower_arg = lower.untyped_data();
-    void* upper_arg = upper.untyped_data();
+    void* data_arg = data.untyped_data();
     void* num_nodes_arg = num_nodes.untyped_data();
-    void* lower_out_arg = lower_out->untyped_data();
-    void* upper_out_arg = upper_out->untyped_data();
+    void* bounds_out_arg = bounds_out->untyped_data();
     void* args[] = {
         &isplit_arg,
-        &lower_arg,
-        &upper_arg,
+        &data_arg,
         &num_nodes_arg,
-        &lower_out_arg,
-        &upper_out_arg,
+        &bounds_out_arg,
         &size_nodes,
         &leaf
     };
@@ -770,12 +764,11 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
         .Arg<ffi::AnyBuffer>() /* isplit */
-        .Arg<ffi::AnyBuffer>() /* lower */
-        .Arg<ffi::AnyBuffer>() /* upper */
+        .Arg<ffi::AnyBuffer>() /* data */
         .Arg<ffi::AnyBuffer>() /* num_nodes */
-        .Ret<ffi::AnyBuffer>() /* lower_out */
-        .Ret<ffi::AnyBuffer>() /* upper_out */
+        .Ret<ffi::AnyBuffer>() /* bounds_out */
         .Attr<bool>("leaf")
+        .Attr<int>("dim")
         .Attr<size_t>("block_size"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );
@@ -856,7 +849,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 
 ffi::Error ReconstructMortonCentersFFIHost(
     cudaStream_t stream,
-    ffi::AnyBuffer pos,
+    ffi::AnyBuffer bounds,
     ffi::AnyBuffer level,
     ffi::AnyBuffer num_nodes,
     ffi::Result<ffi::AnyBuffer> center,
@@ -864,19 +857,19 @@ ffi::Error ReconstructMortonCentersFFIHost(
 ) {
     int size_nodes = level.element_count();
 
-    int dim = pos.dimensions()[1];
-    DT tvec = pos.element_type();
+    int dim = bounds.dimensions()[1] / 2;
+    DT tvec = bounds.element_type();
     dim3 blockDim(block_size);
     dim3 gridDim(div_ceil(size_nodes, block_size));
     size_t smem = 0;
 
     // Build a bundled argument list for cudaLaunchKernel
-    void* pos_arg = pos.untyped_data();
+    void* bounds_arg = bounds.untyped_data();
     void* level_arg = level.untyped_data();
     void* num_nodes_arg = num_nodes.untyped_data();
     void* center_arg = center->untyped_data();
     void* args[] = {
-        &pos_arg,
+        &bounds_arg,
         &level_arg,
         &num_nodes_arg,
         &center_arg,
@@ -978,7 +971,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
     ReconstructMortonCentersFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() /* pos */
+        .Arg<ffi::AnyBuffer>() /* bounds */
         .Arg<ffi::AnyBuffer>() /* level */
         .Arg<ffi::AnyBuffer>() /* num_nodes */
         .Ret<ffi::AnyBuffer>() /* center */

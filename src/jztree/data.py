@@ -223,18 +223,8 @@ class PosLvl():
 
 @jax.tree_util.register_dataclass
 @dataclass(slots=True, kw_only=True)
-class PosHalfExt:
-    pos: jax.Array
-    halfext: jax.Array
-
-    def pos_halfext(self):
-        # Packed as center followed by half-extents for NodeWithExt.
-        return jnp.concatenate((self.pos, self.halfext), axis=-1)
-
-
-@jax.tree_util.register_dataclass
-@dataclass(slots=True, kw_only=True)
-class PosHalfExtNum(PosHalfExt):
+class BoundsNum:
+    bounds: jax.Array
     npart: jax.Array
 
 
@@ -418,8 +408,7 @@ class TreeHierarchy():
         geom_cent: Morton centers reconstructed on access (not stored)
         mass: Mass of nodes (only available for mass_centered tree)
         mass_cent: Mass centers of nodes (only available for mass_centered tree)
-        bbox_cent: Fitted box centers
-        bbox_halfext: Conservative fitted half-extents
+        bounds: Packed coordinate minima followed by maxima
     """
     size_leaves: int = static_field()
 
@@ -431,22 +420,21 @@ class TreeHierarchy():
 
     # tree plane data:
     lvl: PackedArray
-    bbox_cent: PackedArray
-    bbox_halfext: PackedArray
+    bounds: PackedArray
     mass: PackedArray | None = None
     mass_cent: PackedArray | None = None
 
     @property
     def geom_cent(self) -> PackedArray:
-        """Reconstruct Morton centers from fitted centers and Morton levels.
+        """Reconstruct Morton centers from lower bounds and Morton levels.
 
         The result preserves the PackedArray interface but is not cached or stored
         in the tree. Bind it locally when reusing it outside a compiled function.
         """
         from .tree import _reconstruct_morton_centers
         centers = _reconstruct_morton_centers(
-            self.bbox_cent.data, self.lvl.data, self.lvl.nfilled())
-        return replace(self.bbox_cent, data=centers)
+            self.bounds.data, self.lvl.data, self.lvl.nfilled())
+        return replace(self.bounds, data=centers)
 
     def splits_leaf_to_part(self, ptype: int = 0, size: int | None = None) -> jax.Array:
         """Convenience method to get the leaf-to-particle splits for a specific type"""
@@ -493,8 +481,8 @@ class TreeHierarchy():
     
     def info(self) -> LevelInfo:
         """Info about the minimum and maximum Morton levels of the tree"""
-        dim = self.bbox_cent.data.shape[-1]
-        dtype = self.bbox_cent.data.dtype
+        dim = self.bounds.data.shape[-1] // 2
+        dtype = self.bounds.data.dtype
         return LevelInfo(dim, dtype)
 
 # ------------------------------------------------------------------------------------------------ #
@@ -624,7 +612,7 @@ class Link:
 class FofNodeData():
     igroup: jax.Array
     spl: jax.Array
-    halfext: jax.Array
+    bounds: jax.Array
 
 @jax.tree_util.register_dataclass
 @dataclass(slots=True)

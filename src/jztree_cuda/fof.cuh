@@ -43,7 +43,7 @@ template<int dim, typename tvec>
 __global__ void NodeToChildLabel(
     const int* __restrict__ parent_igroup,
     const bool* __restrict__ parent_is_local,
-    const Vec<dim,tvec>* __restrict__ parent_halfext,
+    const Bounds<dim,tvec>* __restrict__ parent_bounds,
     const int* __restrict__ parent_spl,
     int* __restrict__ node_igroup,
     const int size_parent,
@@ -55,7 +55,7 @@ __global__ void NodeToChildLabel(
     int node_root = parent_igroup[node];
     if(node_root >= size_parent || !parent_is_local[node_root])
         return;
-    tvec L2 = parent_halfext[node].norm2() * static_cast<tvec>(4);
+    tvec L2 = (parent_bounds[node].upper - parent_bounds[node].lower).norm2();
 
     int inode_start = parent_spl[node], inode_end = parent_spl[node + 1];
     for(int inode = inode_start + threadIdx.x; inode < inode_end; inode += blockDim.x) {
@@ -74,7 +74,7 @@ __global__ void NodeFof_Link_Count_Insert(
     const int* __restrict__ parent_ilist_splits,
     const int* __restrict__ parent_ilist,
     const int* __restrict__ spl,
-    const NodeWithExt<dim,tvec>* __restrict__ nodes,
+    const Bounds<dim,tvec>* __restrict__ nodes,
     const int* __restrict__ node_ilist_spl, // Input (pass 2)
     int* __restrict__ node_igroup, // Output (pass 0) and Input (pass 0-2)
     int* __restrict__ interaction_count, // Output (pass 1)
@@ -102,7 +102,7 @@ __global__ void NodeFof_Link_Count_Insert(
         // we set overhead threads to the last node to avoid adding many conditionals
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1); 
         bool valid = iqoff + threadIdx.x < inodeQ_end;
-        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
+        Bounds<dim,tvec> nodeQ = nodes[inodeQ];
         
         PrefetchList<int> pf_ilist(parent_ilist, parent_ilist_splits[parentQ], parent_ilist_splits[parentQ + 1]);
 
@@ -122,7 +122,7 @@ __global__ void NodeFof_Link_Count_Insert(
 
             int inodeT_start = spl[parentT], inodeT_end = spl[parentT + 1];
 
-            NodeWithExt<dim,tvec>* nodeT = reinterpret_cast<NodeWithExt<dim,tvec>*>(smem);
+            Bounds<dim,tvec>* nodeT = reinterpret_cast<Bounds<dim,tvec>*>(smem);
             int* igroupT = reinterpret_cast<int*>(nodeT + blockDim.x);
 
             for(int itoff=inodeT_start; itoff < inodeT_end; itoff += blockDim.x) {
@@ -153,11 +153,11 @@ __global__ void NodeFof_Link_Count_Insert(
                     // (3) The other node is outside the linking length -> do noting
 
                     // Upper and lower bound to the distance between any two particles in A and B:
-                    NodeWithExt<dim,tvec> lT = nodeT[j];
-                    tvec r2max = maxdist2<dim,tvec>(lT.center, nodeQ.center, nodeQ.extent+lT.extent, boxsize);
-                    tvec r2min = mindist2<dim,tvec>(lT.center, nodeQ.center, nodeQ.extent+lT.extent, boxsize);
+                    Bounds<dim,tvec> lT = nodeT[j];
+                    tvec r2max = bounds_maxdist2<dim,tvec>(lT, nodeQ, boxsize);
+                    tvec r2min = bounds_mindist2<dim,tvec>(lT, nodeQ, boxsize);
 
-                    tvec L2 =  lT.extent.norm2() * static_cast<tvec>(4);
+                    tvec L2 =  (lT.upper - lT.lower).norm2();
                     
                     // Check whether we are guaranteed to be linked
                     if(max(r2max, L2) <= r2link) {
@@ -212,7 +212,7 @@ std::string FofNode2Node(
     const int*  parent_ilist_spl,
     const int*  parent_ilist,
     const int*  parent_spl,
-    const NodeWithExt<dim,tvec>* nodes,
+    const Bounds<dim,tvec>* nodes,
     const int*  node_igroup_in,
     int*  node_igroup,
     int*  node_ilist_spl,
@@ -225,7 +225,7 @@ std::string FofNode2Node(
     const size_t size_node_ilist,
     const int block_size
 ) {
-    size_t smem_alloc_bytes = block_size * (sizeof(NodeWithExt<dim,tvec>) + sizeof(int));
+    size_t smem_alloc_bytes = block_size * (sizeof(Bounds<dim,tvec>) + sizeof(int));
 
     cudaMemsetAsync(node_ilist_spl, 0, sizeof(int)*(size_node+1), stream);
     cudaMemsetAsync(node_ilist, 0, sizeof(int)*size_node_ilist, stream);

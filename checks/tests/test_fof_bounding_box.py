@@ -70,7 +70,9 @@ def test_fitted_label_propagation(dtype):
         # Node one is a separate root with a large box; node two links to root zero.
         result = _node_to_child_label(
             jnp.array([0, 1, 0]),
-            jnp.array([[0., 0., 0.], [1., 1., 1.], [.01, .01, .01]], dtype=dtype),
+            jnp.array([[0., 0., 0., 0., 0., 0.],
+                       [-1., -1., -1., 1., 1., 1.],
+                       [-.01, -.01, -.01, .01, .01, .01]], dtype=dtype),
             jnp.array([0, 2, 4, 6]), rlink=.125, size_child=6)
         np.testing.assert_array_equal(result, [0, 0, 2, 3, 0, 0])
 

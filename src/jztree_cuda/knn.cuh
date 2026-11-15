@@ -438,7 +438,7 @@ template <int kbins, int dim, typename tvec>
 __global__ void KnnNode2NodeFindRmax(
     ConstInteractionList par_ilist,
     const int* parent_spl,
-    const NodeWithExt<dim,tvec>* nodes,
+    const Bounds<dim,tvec>* nodes,
     const int* nodes_npart,
     float* rmax_out,
     int k,
@@ -455,9 +455,9 @@ __global__ void KnnNode2NodeFindRmax(
     for(int iqoff = inodeQ_start; iqoff < inodeQ_end; iqoff += blockDim.x) {
         // we set overhead threads to the last node to avoid adding many conditionals
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1); 
-        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
-        Vec<dim,tvec> xQ = nodeQ.center;
-        Vec<dim,tvec> extQ = nodeQ.extent;
+        Bounds<dim,tvec> nodeQ = nodes[inodeQ];
+        Vec<dim,tvec> lowerQ = nodeQ.lower;
+        Vec<dim,tvec> upperQ = nodeQ.upper;
 
         SortedNearestKWithCounts<kbins> nearestK(k, INFINITY);
 
@@ -477,22 +477,22 @@ __global__ void KnnNode2NodeFindRmax(
 
             int inodeT_start = parent_spl[parentT], inodeT_end = parent_spl[parentT + 1];
 
-            Vec<dim,tvec>* xT = reinterpret_cast<Vec<dim,tvec>*>(smem);
-            Vec<dim,tvec>* extT = reinterpret_cast<Vec<dim,tvec>*>(xT + blockDim.x);
-            int* npartT = reinterpret_cast<int*>(extT + blockDim.x);
+            Vec<dim,tvec>* lowerT = reinterpret_cast<Vec<dim,tvec>*>(smem);
+            Vec<dim,tvec>* upperT = reinterpret_cast<Vec<dim,tvec>*>(lowerT + blockDim.x);
+            int* npartT = reinterpret_cast<int*>(upperT + blockDim.x);
 
             for(int itoff=inodeT_start; itoff < inodeT_end; itoff += blockDim.x) {
                 int ilT = itoff + threadIdx.x;
                 if(ilT < inodeT_end) {
-                    NodeWithExt<dim,tvec> nodeT = nodes[ilT];
-                    xT[threadIdx.x] = nodeT.center;
-                    extT[threadIdx.x] = nodeT.extent;
+                    Bounds<dim,tvec> nodeT = nodes[ilT];
+                    lowerT[threadIdx.x] = nodeT.lower;
+                    upperT[threadIdx.x] = nodeT.upper;
                     npartT[threadIdx.x] = nodes_npart[ilT];
                 }
                 __syncthreads();
                 
                 for(int j = 0; j < min(inodeT_end - itoff, blockDim.x); j++) {
-                    float r2 = (float)maxdist2<dim,tvec>(xT[j], xQ, extQ+extT[j], boxsize);
+                    float r2 = (float)bounds_maxdist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
 
                     nearestK.consider_num(r2, npartT[j]);
                 }
@@ -514,7 +514,7 @@ template <int pass, int dim, typename tvec>
 __global__ void KnnNode2NodeCountInsert(
     ConstInteractionList par_ilist,
     const int* parent_spl,
-    const NodeWithExt<dim,tvec>* nodes,
+    const Bounds<dim,tvec>* nodes,
     const float* node_rmax2,
     int* node_icount,
     InteractionList node_ilist,
@@ -532,9 +532,9 @@ __global__ void KnnNode2NodeCountInsert(
     int inodeQ_start = parent_spl[parentQ], inodeQ_end = parent_spl[parentQ + 1];
     for(int iqoff = inodeQ_start; iqoff < inodeQ_end; iqoff += blockDim.x) {
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1);
-        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
-        Vec<dim,tvec> xQ = nodeQ.center;
-        Vec<dim,tvec> extQ = nodeQ.extent;
+        Bounds<dim,tvec> nodeQ = nodes[inodeQ];
+        Vec<dim,tvec> lowerQ = nodeQ.lower;
+        Vec<dim,tvec> upperQ = nodeQ.upper;
         float rmaxQ2 = node_rmax2[inodeQ];
         int out_offset = node_ilist.spl[inodeQ];
 
@@ -554,19 +554,19 @@ __global__ void KnnNode2NodeCountInsert(
 
             int inodeT_start = parent_spl[parentT], inodeT_end = parent_spl[parentT + 1];
 
-            Vec<dim,tvec>* xT = reinterpret_cast<Vec<dim,tvec>*>(smem);
-            Vec<dim,tvec>* extT = reinterpret_cast<Vec<dim,tvec>*>(xT + blockDim.x);
+            Vec<dim,tvec>* lowerT = reinterpret_cast<Vec<dim,tvec>*>(smem);
+            Vec<dim,tvec>* upperT = reinterpret_cast<Vec<dim,tvec>*>(lowerT + blockDim.x);
 
             for(int itoff=inodeT_start; itoff < inodeT_end; itoff += blockDim.x) {
                 int ilT = itoff + threadIdx.x;
                 if(ilT < inodeT_end) {
-                    NodeWithExt<dim,tvec> nodeT = nodes[ilT];
-                    xT[threadIdx.x] = nodeT.center;
-                    extT[threadIdx.x] = nodeT.extent;
+                    Bounds<dim,tvec> nodeT = nodes[ilT];
+                    lowerT[threadIdx.x] = nodeT.lower;
+                    upperT[threadIdx.x] = nodeT.upper;
                 }
                 __syncthreads();
                 for(int j = 0; j < min(inodeT_end - itoff, blockDim.x); j++) {
-                    float r2 = (float)mindist2<dim,tvec>(xT[j], xQ, extQ+extT[j], boxsize);
+                    float r2 = (float)bounds_mindist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
 
                     if((iqoff + threadIdx.x < inodeQ_end) && (r2 <= rmaxQ2)){
                         if(pass == 1) {
@@ -578,7 +578,7 @@ __global__ void KnnNode2NodeCountInsert(
                             if(r2 == 0.f) {
                                 // For the direct neighbourhood we add a tiny contribution of the maximum
                                 // distance so that sorting guarantees that we start with the node itself
-                                r2 = 1e-10f*(float)maxdist2<dim,tvec>(xT[j], xQ, extQ+extT[j], boxsize);
+                                r2 = 1e-10f*(float)bounds_maxdist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
                             }
 
                             node_ilist.rad2[offset] = r2;
@@ -608,7 +608,7 @@ std::string KnnNode2Node(
     const int32_t* parent_ilist_ioth,
     const float* parent_ilist_r2,
     const int32_t* parent_spl,
-    const NodeWithExt<dim,tvec>* nodes,
+    const Bounds<dim,tvec>* nodes,
     const int32_t* nodes_npart,
     // outputs
     float* node_rmax2,

@@ -47,13 +47,14 @@ def test_bounding_box_knn(kind, dtype):
         pz = np.asarray(pz)
         for level in range(th.num_planes()):
             num = int(th.num(level))
-            c = np.asarray(th.bbox_cent.get(level))[:num]
-            h = np.asarray(th.bbox_halfext.get(level))[:num]
+            lo, hi = np.split(np.asarray(th.bounds.get(level))[:num], 2, axis=-1)
             splits = np.asarray(th.splits_leaf_to_part())[np.asarray(th.ispl_n2l.get(level, num+1))]
             for i in range(num):
                 points = pz[splits[i]:splits[i+1]]
-                assert np.all(points >= c[i]-h[i])
-                assert np.all(points <= c[i]+h[i])
+                assert np.all(points >= lo[i])
+                assert np.all(points <= hi[i])
+                np.testing.assert_array_equal(lo[i], points.min(axis=0))
+                np.testing.assert_array_equal(hi[i], points.max(axis=0))
 
 
 def test_mass_centering_unchanged():
@@ -64,8 +65,7 @@ def test_mass_centering_unchanged():
     plain_tree = jz.tree.build_tree_hierarchy.jit(part, TreeConfig())
     assert mass_tree.center() is mass_tree.mass_cent
     np.testing.assert_array_equal(plain_tree.center().data, plain_tree.geom_cent.data)
-    np.testing.assert_array_equal(mass_tree.bbox_cent.data, plain_tree.bbox_cent.data)
-    np.testing.assert_array_equal(mass_tree.bbox_halfext.data, plain_tree.bbox_halfext.data)
+    np.testing.assert_array_equal(mass_tree.bounds.data, plain_tree.bounds.data)
     splits = np.asarray(mass_tree.splits_leaf_to_part())
     for i in range(int(mass_tree.num(0))):
         lo, hi = splits[i:i+2]
@@ -84,7 +84,7 @@ def test_bounding_box_padded(k):
     # Only live inputs should contribute to any box.
     for level in range(th.num_planes()):
         n = int(th.num(level))
-        assert np.isfinite(np.asarray(th.bbox_cent.get(level))[:n]).all()
+        assert np.isfinite(np.asarray(th.bounds.get(level))[:n]).all()
     rad, _ = jz.knn.knn.jit(pos,k=k,cfg=config())
     ref = cKDTree(np.asarray(pos)).query(np.asarray(pos), k=k)[0]
     np.testing.assert_allclose(rad,ref,rtol=1e-4,atol=2e-7)
@@ -102,8 +102,10 @@ def test_cuda_bounds_ragged_ranges(dtype, dim, leaf):
         lo[1060:] = np.nan
         hi[1060:] = np.nan
         splits = np.array([0, 0, 1, 33, 97, 1060, 1200, 1200, 1200], dtype=np.int32)
-        actual_lo, actual_hi = jz.tree._reduce_node_bounds.jit(
-            jnp.asarray(lo), jnp.asarray(hi), jnp.asarray(splits), jnp.int32(5), leaf=leaf)
+        actual = jz.tree._reduce_node_bounds.jit(
+            jnp.asarray(lo if leaf else np.concatenate((lo, hi), axis=-1)),
+            jnp.asarray(splits), jnp.int32(5), leaf=leaf)
+        actual_lo, actual_hi = np.split(np.asarray(actual), 2, axis=-1)
         expected_lo = np.full((8, dim), np.inf, dtype=lo.dtype)
         expected_hi = np.full((8, dim), -np.inf, dtype=lo.dtype)
         for i in range(5):
@@ -121,7 +123,7 @@ def test_searches_with_prebuilt_tree(mass_centered):
     part = PosMass(pos=pos, mass=jnp.linspace(.5, 2., 512))
     cfg_tree = TreeConfig(mass_centered=mass_centered, stop_coarsen=16)
     partz, tree = jz.tree.zsort_and_tree.jit(part, cfg_tree)
-    assert tree.bbox_cent is not None and tree.bbox_halfext is not None
+    assert tree.bounds is not None
     actual = jz.knn.knn.jit(partz, k=8, th=tree)[0]
     expected = jz.knn.knn.jit(partz, k=8, cfg=KNNConfig(tree=cfg_tree))[0]
     np.testing.assert_array_equal(actual, expected)

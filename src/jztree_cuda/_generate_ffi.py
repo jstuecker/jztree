@@ -80,7 +80,8 @@ functions["FofLeaf2Leaf"].par["size_part"].expression = "part_igroup->element_co
 functions["InsertLinks"].par["size_links"].expression = "igroupLinkA.element_count()"
 functions["InsertLinks"].par["size_groups"].expression = "igroup_in.element_count()"
 
-add_dim_dtype_templates(functions["NodeToChildLabel"], "parent_halfext", fof_dim, fof_types)
+add_dim_dtype_templates(functions["NodeToChildLabel"], "parent_bounds", fof_dim, fof_types)
+functions["NodeToChildLabel"].template_par["dim"].expression = "parent_bounds.dimensions()[1] / 2"
 functions["NodeToChildLabel"].init_outputs_zero = True
 functions["NodeToChildLabel"].grid_size_expression = "parent_igroup.element_count()"
 functions["NodeToChildLabel"].par["size_parent"].expression = "parent_igroup.element_count()"
@@ -145,7 +146,8 @@ functions["GetNodeGeometry"].par["size_nodes"].expression = "lbound.element_coun
 functions["GetNodeGeometry"].par["size_part"].expression = "pos.dimensions()[0]"
 functions["GetNodeGeometry"].grid_size_expression = "div_ceil(size_nodes, block_size)"
 
-add_dim_dtype_templates(functions["ReconstructMortonCenters"], "pos")
+add_dim_dtype_templates(functions["ReconstructMortonCenters"], "bounds")
+functions["ReconstructMortonCenters"].template_par["dim"].expression = "bounds.dimensions()[1] / 2"
 functions["ReconstructMortonCenters"].par["size_nodes"].expression = "level.element_count()"
 functions["ReconstructMortonCenters"].grid_size_expression = "div_ceil(size_nodes, block_size)"
 
@@ -157,7 +159,8 @@ add_dim_dtype_templates(functions["CenterOfMass"], "pos")
 functions["CenterOfMass"].grid_size_expression = "div_ceil(isplit.element_count() - 1, block_size)"
 functions["CenterOfMass"].par["nnodes"].expression = "isplit.element_count() - 1"
 
-add_dim_dtype_templates(functions["ReduceNodeBounds"], "lower")
+add_dim_dtype_templates(functions["ReduceNodeBounds"], "data")
+functions["ReduceNodeBounds"].template_par["dim"].expression = None
 functions["ReduceNodeBounds"].grid_size_expression = "div_ceil(size_nodes, leaf ? block_size / 32 : block_size)"
 functions["ReduceNodeBounds"].par["size_nodes"].expression = "isplit.element_count() - 1"
 

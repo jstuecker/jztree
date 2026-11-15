@@ -546,12 +546,6 @@ __device__ __forceinline__ NodeWithExt<dim,tvec> NodeLvlToHalfExt(Node<dim,tvec>
     };
 }
 
-// Explicit bounding boxes already contain their half-extents.
-template <int dim, typename tvec>
-__device__ __forceinline__ NodeWithExt<dim,tvec> NodeLvlToHalfExt(NodeWithExt<dim,tvec> node) {
-    return node;
-}
-
 template<int dim, typename tvec>
 __device__ __forceinline__ Vec<dim,tvec> LvlToCenter(const Vec<dim,tvec> pos, const int level) {
     Vec<dim,int32_t> l = lvl_vec<dim>(level);
@@ -606,6 +600,55 @@ __device__ __forceinline__ tvec maxdist2(
     for(int i=0; i<dim; i++) {
         tvec dcent = wrap_dx<tvec>(x1[i]-x2[i], boxsize);
         tvec dx = max(abs(dcent) + width_half[i], static_cast<tvec>(0));
+        r2 += dx*dx;
+    }
+    return r2;
+}
+
+// The coordinate differences between two intervals fill [a.lower-b.upper, a.upper-b.lower].
+template<int dim, typename tvec>
+__device__ __forceinline__ tvec bounds_mindist2(
+    Bounds<dim,tvec> a, Bounds<dim,tvec> b, tvec boxsize=static_cast<tvec>(0)
+) {
+    tvec r2 = 0;
+    #pragma unroll
+    for(int d=0; d<dim; ++d) {
+        tvec lo = a.lower[d] - b.upper[d];
+        tvec hi = a.upper[d] - b.lower[d];
+        tvec dx;
+        if(boxsize > 0) {
+            tvec width = (a.upper[d]-a.lower[d]) + (b.upper[d]-b.lower[d]);
+            lo = wrap_dx(lo, boxsize);
+            hi = lo + width;
+            dx = ((lo <= 0 && hi >= 0) || hi >= boxsize)
+                ? static_cast<tvec>(0) : min(abs(lo), abs(wrap_dx(hi, boxsize)));
+        } else {
+            dx = max(max(lo, -hi), static_cast<tvec>(0));
+        }
+        r2 += dx*dx;
+    }
+    return r2;
+}
+
+template<int dim, typename tvec>
+__device__ __forceinline__ tvec bounds_maxdist2(
+    Bounds<dim,tvec> a, Bounds<dim,tvec> b, tvec boxsize=static_cast<tvec>(0)
+) {
+    tvec r2 = 0;
+    #pragma unroll
+    for(int d=0; d<dim; ++d) {
+        tvec lo = a.lower[d] - b.upper[d];
+        tvec hi = a.upper[d] - b.lower[d];
+        tvec dx;
+        if(boxsize > 0) {
+            tvec width = (a.upper[d]-a.lower[d]) + (b.upper[d]-b.lower[d]);
+            lo = wrap_dx(lo, boxsize);
+            hi = lo + width;
+            dx = hi >= boxsize*static_cast<tvec>(0.5)
+                ? boxsize*static_cast<tvec>(0.5) : max(abs(lo), abs(hi));
+        } else {
+            dx = max(abs(lo), abs(hi));
+        }
         r2 += dx*dx;
     }
     return r2;

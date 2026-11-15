@@ -129,6 +129,12 @@ Node {
 
 
 template<int dim, typename tvec>
+struct Bounds {
+    Vec<dim,tvec> lower;
+    Vec<dim,tvec> upper;
+};
+
+template<int dim, typename tvec>
 struct NodeWithExt {
     Vec<dim,tvec> center;
     Vec<dim,tvec> extent;

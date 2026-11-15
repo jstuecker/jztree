@@ -213,7 +213,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 /* ---------------------------------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------------------------------- */
-/*                             FFI call to CUDA kernel: NodeToChildLabel                       */
+/*                             FFI call to CUDA kernel: NodeToChildLabel                          */
 /* ---------------------------------------------------------------------------------------------- */
 
 
@@ -222,7 +222,7 @@ ffi::Error NodeToChildLabelFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer parent_igroup,
     ffi::AnyBuffer parent_is_local,
-    ffi::AnyBuffer parent_halfext,
+    ffi::AnyBuffer parent_bounds,
     ffi::AnyBuffer parent_spl,
     ffi::Result<ffi::AnyBuffer> node_igroup,
     float r2link,
@@ -230,8 +230,8 @@ ffi::Error NodeToChildLabelFFIHost(
 ) {
     int size_parent = parent_igroup.element_count();
 
-    int dim = parent_halfext.dimensions()[1];
-    DT tvec = parent_halfext.element_type();
+    int dim = parent_bounds.dimensions()[1] / 2;
+    DT tvec = parent_bounds.element_type();
     dim3 blockDim(block_size);
     dim3 gridDim(parent_igroup.element_count());
     size_t smem = 0;
@@ -242,13 +242,13 @@ ffi::Error NodeToChildLabelFFIHost(
     // Build a bundled argument list for cudaLaunchKernel
     void* parent_igroup_arg = parent_igroup.untyped_data();
     void* parent_is_local_arg = parent_is_local.untyped_data();
-    void* parent_halfext_arg = parent_halfext.untyped_data();
+    void* parent_bounds_arg = parent_bounds.untyped_data();
     void* parent_spl_arg = parent_spl.untyped_data();
     void* node_igroup_arg = node_igroup->untyped_data();
     void* args[] = {
         &parent_igroup_arg,
         &parent_is_local_arg,
-        &parent_halfext_arg,
+        &parent_bounds_arg,
         &parent_spl_arg,
         &node_igroup_arg,
         &size_parent,
@@ -310,7 +310,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
         .Arg<ffi::AnyBuffer>() /* parent_igroup */
         .Arg<ffi::AnyBuffer>() /* parent_is_local */
-        .Arg<ffi::AnyBuffer>() /* parent_halfext */
+        .Arg<ffi::AnyBuffer>() /* parent_bounds */
         .Arg<ffi::AnyBuffer>() /* parent_spl */
         .Ret<ffi::AnyBuffer>() /* node_igroup */
         .Attr<float>("r2link")
@@ -360,7 +360,7 @@ static std::string FofNode2NodeDispatchWrapper(cudaStream_t stream,
         reinterpret_cast<const int*>(parent_ilist_spl),
         reinterpret_cast<const int*>(parent_ilist),
         reinterpret_cast<const int*>(parent_spl),
-        reinterpret_cast<const NodeWithExt<dim,tvec>*>(nodes),
+        reinterpret_cast<const Bounds<dim,tvec>*>(nodes),
         reinterpret_cast<const int*>(node_igroup_in),
         reinterpret_cast<int*>(node_igroup),
         reinterpret_cast<int*>(node_ilist_spl),

@@ -374,7 +374,7 @@ __global__ void GetNodeGeometry(
 // Reuse exactly the same rounding as GetNodeGeometry without retaining Morton centers.
 template<int dim, typename tvec>
 __global__ void ReconstructMortonCenters(
-    const Vec<dim,tvec>* pos,
+    const Bounds<dim,tvec>* bounds,
     const int32_t* level,
     const int32_t* num_nodes,
     Vec<dim,tvec>* center,
@@ -383,7 +383,7 @@ __global__ void ReconstructMortonCenters(
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if(idx >= size_nodes) return;
     center[idx] = idx < num_nodes[0]
-        ? LvlToCenter<dim,tvec>(pos[idx], level[idx])
+        ? LvlToCenter<dim,tvec>(bounds[idx].lower, level[idx])
         : Vec<dim,tvec>::constant(invalid_val<tvec>());
 }
 
@@ -396,11 +396,9 @@ __global__ void ReconstructMortonCenters(
 template<int dim, typename tvec>
 __global__ void ReduceNodeBounds(
     const int32_t* __restrict__ isplit,
-    const Vec<dim,tvec>* lower,
-    const Vec<dim,tvec>* upper,
+    const tvec* data,
     const int32_t* __restrict__ num_nodes,
-    Vec<dim,tvec>* __restrict__ lower_out,
-    Vec<dim,tvec>* __restrict__ upper_out,
+    Bounds<dim,tvec>* __restrict__ bounds_out,
     int size_nodes,
     bool leaf
 ) {
@@ -413,8 +411,9 @@ __global__ void ReduceNodeBounds(
     if(inode < num_nodes[0]) {
         const int end = isplit[inode + 1];
         for(int i = isplit[inode] + (leaf ? lane : 0); i < end; i += (leaf ? 32 : 1)) {
-            Vec<dim,tvec> l = lower[i];
-            Vec<dim,tvec> h = leaf ? l : upper[i];
+            Vec<dim,tvec> l = leaf ? reinterpret_cast<const Vec<dim,tvec>*>(data)[i]
+                                     : reinterpret_cast<const Bounds<dim,tvec>*>(data)[i].lower;
+            Vec<dim,tvec> h = leaf ? l : reinterpret_cast<const Bounds<dim,tvec>*>(data)[i].upper;
             #pragma unroll
             for(int d = 0; d < dim; ++d) {
                 lo[d] = fmin(lo[d], l[d]);
@@ -423,18 +422,17 @@ __global__ void ReduceNodeBounds(
         }
     }
     if(leaf) {
-    #pragma unroll
-    for(int offset = 16; offset > 0; offset /= 2) {
         #pragma unroll
-        for(int d = 0; d < dim; ++d) {
-            lo[d] = fmin(lo[d], __shfl_down_sync(0xffffffffu, lo[d], offset));
-            hi[d] = fmax(hi[d], __shfl_down_sync(0xffffffffu, hi[d], offset));
+        for(int offset = 16; offset > 0; offset /= 2) {
+            #pragma unroll
+            for(int d = 0; d < dim; ++d) {
+                lo[d] = fmin(lo[d], __shfl_down_sync(0xffffffffu, lo[d], offset));
+                hi[d] = fmax(hi[d], __shfl_down_sync(0xffffffffu, hi[d], offset));
+            }
         }
     }
-    }
     if(!leaf || lane == 0) {
-        lower_out[inode] = lo;
-        upper_out[inode] = hi;
+        bounds_out[inode] = {lo, hi};
     }
 }
 

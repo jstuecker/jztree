@@ -780,68 +780,41 @@ def _get_tree_mass_centers(part: PosMass, ispl_n2n: PackedArray) -> Tuple[Packed
 
     return node_mcent, node_mass
 
-def _reduce_node_bounds(lower, upper, splits, num_nodes, *, leaf=False):
-    """Reduce contiguous ranges with leaf warps / parent threads; padding is empty."""
-    assert lower.dtype == upper.dtype and lower.shape == upper.shape
-    assert lower.dtype in (jnp.float32, jnp.float64)
-    assert splits.ndim == 1 and lower.ndim == 2
-    shape = jax.ShapeDtypeStruct((len(splits)-1, lower.shape[1]), lower.dtype)
-    lo, hi = jax.ffi.ffi_call("ReduceNodeBounds", (shape, shape))(
-        jnp.asarray(splits, dtype=jnp.int32), lower, upper,
+def _reduce_node_bounds(data, splits, num_nodes, *, leaf=False):
+    assert data.ndim == 2 and splits.ndim == 1
+    assert data.dtype in (jnp.float32, jnp.float64)
+    dim = data.shape[1] if leaf else data.shape[1] // 2
+    shape = jax.ShapeDtypeStruct((len(splits)-1, 2*dim), data.dtype)
+    bounds = jax.ffi.ffi_call("ReduceNodeBounds", shape)(
+        jnp.asarray(splits, dtype=jnp.int32), data,
         jnp.asarray(num_nodes, dtype=jnp.int32).reshape(1),
-        leaf=bool(leaf), block_size=np.uint64(128))
-    return pcast_like(lo, lower), pcast_like(hi, upper)
+        leaf=bool(leaf), dim=np.int32(dim), block_size=np.uint64(128))
+    return pcast_like(bounds, data)
 
 _reduce_node_bounds.jit = jax.jit(_reduce_node_bounds, static_argnames=["leaf"])
 
 
-def _reconstruct_morton_centers(pos, level, num):
-    """Apply the native Morton-cell rounding rules to points inside fitted boxes."""
+def _reconstruct_morton_centers(bounds, level, num):
+    shape = bounds.shape[:-1] + (bounds.shape[-1] // 2,)
     result = jax.ffi.ffi_call(
-        "ReconstructMortonCenters", jax.ShapeDtypeStruct(pos.shape, pos.dtype))(
-            pos, jnp.asarray(level, dtype=jnp.int32),
+        "ReconstructMortonCenters", jax.ShapeDtypeStruct(shape, bounds.dtype))(
+            bounds, jnp.asarray(level, dtype=jnp.int32),
             jnp.asarray(num, dtype=jnp.int32).reshape(1), block_size=np.uint64(128))
-    return pcast_like(result, pos)
+    return pcast_like(result, bounds)
 
 
 def _get_bounding_boxes(pos, ispl_n2n: PackedArray, prop_spl: jax.Array):
-    """Fit leaf bounds, then aggregate min/max upward without changing topology.
-
-    CUDA reduces contiguous particle/child ranges.
-    Padded particles/nodes do not contribute. Bounds use ordinary coordinates;
-    periodic wrapping remains a distance operation in the traversal.
-    """
+    """Reduce particle bounds at leaves, then child bounds at each parent plane."""
     size = ispl_n2n.size() - 1
-    shape = (ispl_n2n.size() - ispl_n2n.nlevels(), pos.shape[-1])
-
-    lo, hi = _reduce_node_bounds(pos, pos, ispl_n2n.get(0, size+1), ispl_n2n.num(0)-1, leaf=True)
-    lower = PackedArray.from_data(jnp.full(shape, jnp.inf, dtype=pos.dtype),
-                                  prop_spl, fill_values=jnp.inf)
-    upper = PackedArray.from_data(jnp.full(shape, -jnp.inf, dtype=pos.dtype),
-                                  prop_spl, fill_values=-jnp.inf)
-    # Store raw extrema; never feed rounded center/extent back into the reduction.
+    shape = (ispl_n2n.size() - ispl_n2n.nlevels(), 2*pos.shape[-1])
+    bounds = PackedArray.from_data(jnp.full(shape, jnp.nan, dtype=pos.dtype),
+                                   prop_spl, fill_values=jnp.nan)
+    data = pos
     for level in range(ispl_n2n.nlevels()):
-        if level:
-            lo, hi = _reduce_node_bounds(lo, hi, ispl_n2n.get(level, size+1), ispl_n2n.num(level)-1)
-        lower = lower.set(level, lo, num=ispl_n2n.num(level)-1)
-        upper = upper.set(level, hi, num=ispl_n2n.num(level)-1)
-    valid = jnp.isfinite(lower.data) & jnp.isfinite(upper.data)
-    lo = jnp.where(valid, lower.data, 0.)
-    hi = jnp.where(valid, upper.data, 0.)
-    # Avoid overflow in both same-sign sums and opposite-sign differences.
-    # The barriers prevent XLA from reassociating this into (lo + hi) / 2.
-    halfdiff = jax.lax.optimization_barrier((hi - lo) * 0.5)
-    halfsum = jax.lax.optimization_barrier(lo + hi) * 0.5
-    center = jnp.where(jnp.signbit(lo) == jnp.signbit(hi), lo + halfdiff, halfsum)
-    # Preserve coincident coordinates exactly, including subnormals and signed zero.
-    center = jnp.where(lo == hi, lo, center)
-    extent = jnp.maximum(center - lo, hi - center)
-    # Outward rounding protects both subtraction used above and reconstructed bounds.
-    extent = jnp.where(extent > 0, jnp.nextafter(extent, jnp.inf), extent)
-    center = jnp.where(valid, center, jnp.nan)
-    extent = jnp.where(valid, extent, jnp.nan)
-    return (PackedArray.from_data(center, prop_spl, fill_values=jnp.nan),
-        PackedArray.from_data(extent, prop_spl, fill_values=jnp.nan))
+        num = ispl_n2n.num(level)-1
+        data = _reduce_node_bounds(data, ispl_n2n.get(level, size+1), num, leaf=level == 0)
+        bounds = bounds.set(level, data, num=num)
+    return bounds
 
 
 def build_tree_hierarchy(
@@ -901,7 +874,7 @@ def build_tree_hierarchy(
     # node property arrays are on each level one element smaller than the splitting point arrays
     prop_array_spl = cumsum_starting_with_zero(ispl_n2n.ispl[1:] - ispl_n2n.ispl[:-1] - 1)
     lvl = PackedArray.from_data(lvl, prop_array_spl, fill_values=-2000)
-    bbox_cent, bbox_halfext = _get_bounding_boxes(posz, ispl_n2n, prop_array_spl)
+    bounds = _get_bounding_boxes(posz, ispl_n2n, prop_array_spl)
 
     if cfg_tree.mass_centered:
         assert hasattr(partz, "mass"), "To use mass centering, please provide PosMass input"
@@ -912,7 +885,7 @@ def build_tree_hierarchy(
     size_leaves = _estimate_node_number(np_per_dev, cfg_tree.max_leaf_size)
     th = TreeHierarchy(
         size_leaves, ispl_n2n, ispl_n2l, ispl_per_type,
-        lvl, bbox_cent, bbox_halfext,
+        lvl, bounds,
         mass = nmass, mass_cent = nmass_cent
     )
     
