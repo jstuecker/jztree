@@ -29,6 +29,40 @@ def test_tree_hierarchy(tree_hierarchy : TreeHierarchy):
         lvls = th.lvl.get(i, size=th.num(i))
         assert jnp.all((lvls >= -450 ) & (lvls < 100))
 
+
+@pytest.mark.skip_in_quick
+def test_coincident_tree():
+    npart = 1_000_000
+    point = jnp.array([0.7, -0.2, 0.4], dtype=jnp.float32)
+    pos = jnp.broadcast_to(point, (npart, 3))
+    cfg = TreeConfig()
+    th = jax.block_until_ready(build_tree_hierarchy.jit(pos, cfg_tree=cfg))
+
+    assert th.num_planes() > 1
+    num_children = npart
+    total_nodes = 0
+    for level in range(th.num_planes()):
+        num = int(th.num(level))
+        assert 0 < num < num_children
+        splits = np.asarray(th.ispl_n2n.get(level))[:num + 1]
+        assert splits[0] == 0
+        assert splits[-1] == num_children
+        assert np.all(np.diff(splits) > 0)
+
+        counts = np.asarray(th.npart(level))[:num]
+        assert counts.sum() == npart
+        assert np.all(counts > 0)
+        assert counts.max() <= int(cfg.max_leaf_size * cfg.coarse_fac**level)
+        bounds = np.asarray(th.bounds.get(level))[:num]
+        expected = np.broadcast_to(np.tile(np.asarray(point), 2), bounds.shape)
+        npt.assert_array_equal(bounds, expected)
+        total_nodes += num
+        num_children = num
+
+    # The degenerate geometry must still produce a compact hierarchy.
+    assert total_nodes < 2 * ((npart + cfg.max_leaf_size - 1) // cfg.max_leaf_size)
+
+
 def test_node_geometry(pos_mass_z: PosMass):
     pos = pos_mass_z.pos
     pos = pos[::500]
