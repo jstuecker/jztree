@@ -291,3 +291,24 @@ def test_fof_prebuilt_tree(mass_centered):
     actual = jz.fof.fof_labels.jit(partz, rlink=.125, th=tree)[1]
     expected = jz.fof.fof_labels.jit(partz, rlink=.125, cfg=FofConfig(tree=cfg_tree))[1]
     np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_wide_source_node_link(dtype):
+    """A narrow target connects both ends of a wider source node."""
+    from jztree.data import InteractionList, FofNodeData
+    from jztree.fof import _fof_node2node, _fof_leaf2leaf
+    with jax.enable_x64():
+        # Source node spans [0, .02]; the target at .01 links both particles,
+        # although the source node cannot be declared internally linked alone.
+        bounds = jnp.array([[0., 0., 0., .02, 0., 0.],
+                            [.01, 0., 0., .01, 0., 0.]], dtype=dtype)
+        parent_list = InteractionList(jnp.array([0, 1], dtype=jnp.int32),
+                                      jnp.zeros(32, dtype=jnp.int32))
+        groups, interactions = _fof_node2node.jit(
+            parent_list, jnp.array([0, 2], dtype=jnp.int32), bounds,
+            jnp.arange(2, dtype=jnp.int32), rlink=.011)
+        leaves = FofNodeData(groups, jnp.array([0, 2, 3], dtype=jnp.int32), bounds)
+        points = jnp.array([[0., 0., 0.], [.02, 0., 0.], [.01, 0., 0.]], dtype=dtype)
+        labels = _fof_leaf2leaf.jit(leaves, interactions, points, rlink=.011)
+        np.testing.assert_array_equal(canonical(np.asarray(labels)), np.zeros(3, dtype=int))
