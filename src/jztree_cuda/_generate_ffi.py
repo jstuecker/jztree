@@ -43,7 +43,7 @@ functions["KnnLeaf2Leaf"].par["size_leaves_query"].expression = "splQ.element_co
 functions["KnnLeaf2Leaf"].par["size_part_query"].expression = "xQ.dimensions()[0]"
 
 add_dim_dtype_templates(functions["KnnNode2Node"], "nodes", knn_dim, knn_types)
-functions["KnnNode2Node"].template_par["dim"].expression = None # need explicit input
+functions["KnnNode2Node"].template_par["dim"].expression = None
 functions["KnnNode2Node"].par["size_parents"].expression = "parent_spl.element_count() - 1"
 functions["KnnNode2Node"].par["size_nodes"].expression = "nodes_npart.element_count()"
 functions["KnnNode2Node"].par["node_ilist_size"].expression = "node_ilist_ioth->element_count()"
@@ -80,9 +80,7 @@ functions["FofLeaf2Leaf"].par["size_part"].expression = "part_igroup->element_co
 functions["InsertLinks"].par["size_links"].expression = "igroupLinkA.element_count()"
 functions["InsertLinks"].par["size_groups"].expression = "igroup_in.element_count()"
 
-functions["NodeToChildLabel"].template_par["tvec"].instances = fof_types
-functions["NodeToChildLabel"].template_par["tvec"].expression = "double_precision ? DT::F64 : DT::F32"
-functions["NodeToChildLabel"].template_par["dim"].instances = fof_dim
+add_dim_dtype_templates(functions["NodeToChildLabel"], "parent_halfext", fof_dim, fof_types)
 functions["NodeToChildLabel"].init_outputs_zero = True
 functions["NodeToChildLabel"].grid_size_expression = "parent_igroup.element_count()"
 functions["NodeToChildLabel"].par["size_parent"].expression = "parent_igroup.element_count()"
@@ -124,7 +122,7 @@ gen.generate_ffi_module_file(
 
 functions = parse.get_functions_from_file(
     str(HERE / "tree.cuh"),
-    names=["FlagLeafBoundaries", "FindNodeBoundaries", "GetNodeGeometry", "CenterOfMass",
+    names=["FlagLeafBoundaries", "FindNodeBoundaries", "GetNodeGeometry", "ReconstructMortonCenters", "CenterOfMass", "ReduceNodeBounds",
            "GetBoundaryExtendPerLevel", "FlagInteractingNodes"],
     only_kernels=False
 )
@@ -147,6 +145,10 @@ functions["GetNodeGeometry"].par["size_nodes"].expression = "lbound.element_coun
 functions["GetNodeGeometry"].par["size_part"].expression = "pos.dimensions()[0]"
 functions["GetNodeGeometry"].grid_size_expression = "div_ceil(size_nodes, block_size)"
 
+add_dim_dtype_templates(functions["ReconstructMortonCenters"], "pos")
+functions["ReconstructMortonCenters"].par["size_nodes"].expression = "level.element_count()"
+functions["ReconstructMortonCenters"].grid_size_expression = "div_ceil(size_nodes, block_size)"
+
 add_dim_dtype_templates(functions["GetBoundaryExtendPerLevel"], "posz")
 functions["GetBoundaryExtendPerLevel"].par["size"].expression = "posz.dimensions()[0]"
 functions["GetBoundaryExtendPerLevel"].template_par["left"].instances = ["true", "false"]
@@ -154,6 +156,10 @@ functions["GetBoundaryExtendPerLevel"].template_par["left"].instances = ["true",
 add_dim_dtype_templates(functions["CenterOfMass"], "pos")
 functions["CenterOfMass"].grid_size_expression = "div_ceil(isplit.element_count() - 1, block_size)"
 functions["CenterOfMass"].par["nnodes"].expression = "isplit.element_count() - 1"
+
+add_dim_dtype_templates(functions["ReduceNodeBounds"], "lower")
+functions["ReduceNodeBounds"].grid_size_expression = "div_ceil(size_nodes, leaf ? block_size / 32 : block_size)"
+functions["ReduceNodeBounds"].par["size_nodes"].expression = "isplit.element_count() - 1"
 
 functions["FlagInteractingNodes"].init_outputs_zero = True
 functions["FlagInteractingNodes"].grid_size_expression = "isplit.element_count() - 1"

@@ -6,7 +6,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 from .config import FofConfig, FofCatalogueConfig
-from .data import  PosLvl, Label, Link, FofNodeData, ParticleData, FofCatalogue, InteractionList
+from .data import  PosHalfExt, Label, Link, FofNodeData, ParticleData, FofCatalogue, InteractionList
 from .data import PackedArray, TreeHierarchy, Pos, get_num, verify_ilist, get_pos
 from .tools import inverse_of_splits, cumsum_starting_with_zero, offset_sum, div_ceil
 from .tools import bucket_prefix_sum, masked_to_dense
@@ -30,11 +30,11 @@ jax.ffi.register_ffi_target("NodeToChildLabel", ffi_fof.NodeToChildLabel(), plat
 # ------------------------------------------------------------------------------------------------ #
 
 def _fof_node2node(
-        ilist: InteractionList, spl_parent: jax.Array, node_data: PosLvl, node_igroup: jax.Array, 
+        ilist: InteractionList, spl_parent: jax.Array, node_data: PosHalfExt, node_igroup: jax.Array,
         rlink: float, boxsize: float = 0., block_size: int = 32
     ) -> Tuple[jax.Array, InteractionList]:
     assert ilist.ispl.shape[0] == spl_parent.shape[0], "Should both correspond to no. of nodes+1"
-    assert len(node_data.lvl) == len(node_igroup), "Should both correspond to no. of childrne"
+    assert len(node_data.pos) == len(node_igroup), "Should both correspond to no. of children"
     assert ilist.isrc.size < 2**31, "So far only int32 supported {ilist_alloc_size/2**31}"
     ilist_ispl = jnp.asarray(ilist.ispl, dtype=jnp.int32)
     ilist_isrc = jnp.asarray(ilist.isrc, dtype=jnp.int32)
@@ -49,8 +49,9 @@ def _fof_node2node(
         jax.ShapeDtypeStruct((ilist.size(),), jnp.int32) # node-node ilist
     )
 
+    geometry = node_data.pos_halfext()
     res = jax.ffi.ffi_call("FofNode2Node", outputs, input_output_aliases={4:0})(
-        ilist_ispl, ilist_isrc, spl_parent, node_data.pos_lvl(), node_igroup,
+        ilist_ispl, ilist_isrc, spl_parent, geometry, node_igroup,
         r2link=np.float32(rlink*rlink), boxsize=np.float32(boxsize), block_size=np.int32(block_size),
         dim=np.int32(node_data.pos.shape[-1])
     )
@@ -91,12 +92,12 @@ def _insert_links(igroup, iA, iB, num_links: jax.Array | None = None, block_size
     
     return pcast_like(igr_out, like=igroup)
 
-def _node_to_child_label(igroup: jax.Array, lvl: jax.Array, spl: jax.Array,
-                         rlink: float, dim: int, num: int | None = None,
+def _node_to_child_label(igroup: jax.Array, halfext: jax.Array, spl: jax.Array,
+                         rlink: float, num: int | None = None,
                          size_child: int | None = None,
                          flag_local: jax.Array | None = None,
-                         block_size: int = 64, dtype=jnp.float32) -> jax.Array:
-    assert len(spl) == len(igroup) + 1 == len(lvl) + 1
+                         block_size: int = 64) -> jax.Array:
+    assert len(spl) == len(igroup) + 1 == len(halfext) + 1
 
     if size_child is None:
         size_child = igroup.size
@@ -104,23 +105,32 @@ def _node_to_child_label(igroup: jax.Array, lvl: jax.Array, spl: jax.Array,
     if flag_local is None:
         flag_local = jnp.ones(igroup.shape, dtype=jnp.bool)
     igroup = jnp.asarray(igroup, dtype=jnp.int32)
-    lvl = jnp.asarray(lvl, dtype=jnp.int32)
     spl = jnp.asarray(spl, dtype=jnp.int32)
     if num is not None:
         num = jnp.asarray(num, dtype=jnp.int32)
 
     outputs = (jax.ShapeDtypeStruct((size_child,), jnp.int32),)
-    igroup_child = jax.ffi.ffi_call("NodeToChildLabel",  outputs)(
-        igroup, flag_local, lvl, spl, block_size=np.uint64(block_size),
-        r2link=np.float32(rlink*rlink), dim=np.int32(dim),
-        double_precision = (dtype == jnp.float64)
+    igroup_child = jax.ffi.ffi_call("NodeToChildLabel", outputs)(
+        igroup, flag_local, halfext, spl, block_size=np.uint64(block_size),
+        r2link=np.float32(rlink*rlink)
     )[0]
 
     if num is not None:
         igroup_child = jnp.where(jnp.arange(size_child, dtype=jnp.int32) < num, igroup_child, 0)
 
     return igroup_child
-_node_to_child_label.jit = jax.jit(_node_to_child_label, static_argnames=("size_child", "rlink", "block_size", "dim"))
+_node_to_child_label.jit = jax.jit(_node_to_child_label, static_argnames=("size_child", "rlink", "block_size"))
+
+def _fof_halfext_with_supernodes(th, nsup):
+    """Artificial supernodes only group work; never infer self-links from them."""
+    return th.bbox_halfext.append(
+        jnp.full((th.size(), th.bbox_cent.data.shape[-1]), jnp.inf, th.bbox_cent.data.dtype),
+        nsup, fill_value=jnp.inf, resize=True)
+
+
+def _fof_geometry(th, level, size):
+    return PosHalfExt(pos=th.bbox_cent.get(level, size), halfext=th.bbox_halfext.get(level, size))
+
 
 def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac_ilist: int = 128
                   ) -> Tuple[FofNodeData, InteractionList]:
@@ -138,18 +148,16 @@ def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac
         "No space for top-level splits\nHint: Increase alloc_fac_nodes."
     )
 
-    max_lvl = th.info().max_lvl()
-    nlvl = th.lvl.append(jnp.full_like(igroup, max_lvl), nsup, max_lvl, resize=True)
+    halfext = _fof_halfext_with_supernodes(th, nsup)
 
     def handle_level(i, carry):
         igroup, ilist = carry
         level = nplanes - 1 - i
         parent_spl = spl_n2n.get(level+1, size+1)
 
-        igroup = _node_to_child_label(igroup, nlvl.get(level+1, size), parent_spl,
-                                      num=th.num(level), rlink=rlink, dim=th.geom_cent.data.shape[-1],
-                                      dtype=th.geom_cent.data.dtype)
-        node_data = PosLvl(pos=th.geom_cent.get(level, size), lvl=nlvl.get(level, size))
+        igroup = _node_to_child_label(igroup, halfext.get(level+1, size), parent_spl,
+                                      num=th.num(level), rlink=rlink)
+        node_data = _fof_geometry(th, level, size)
 
         igroup, ilist = _fof_node2node(
             ilist, parent_spl, node_data, igroup, rlink=rlink, boxsize=boxsize
@@ -159,21 +167,21 @@ def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac
 
     igroup, ilist = jax.lax.fori_loop(0, nplanes, handle_level, init_val=(igroup, ilist))
     
-    node_data = FofNodeData(nlvl.get(0, size), igroup, spl_n2n.get(0, size+1))
+    node_data = FofNodeData(igroup, spl_n2n.get(0, size+1), halfext.get(0, size))
 
     return node_data, ilist
 _fof_dual_walk.jit = jax.jit(_fof_dual_walk, static_argnames=["rlink", "boxsize", "alloc_fac_ilist"])
 
 def _fof_leaf2leaf(leaf_data: FofNodeData, ilist: InteractionList, posz: jax.Array,
                    rlink: float, boxsize: float = 0., block_size=32):
-    assert len(leaf_data.spl) == len(ilist.ispl) == len(leaf_data.igroup)+1 == len(leaf_data.lvl)+1
+    assert len(leaf_data.spl) == len(ilist.ispl) == len(leaf_data.igroup)+1 == len(leaf_data.halfext)+1
     ilist_ispl = jnp.asarray(ilist.ispl, dtype=jnp.int32)
     ilist_isrc = jnp.asarray(ilist.isrc, dtype=jnp.int32)
     leaf_spl = jnp.asarray(leaf_data.spl, dtype=jnp.int32)
 
     part_igroup = _node_to_child_label(
-        leaf_data.igroup, leaf_data.lvl, leaf_data.spl, rlink=rlink, size_child=len(posz),
-        num=leaf_data.spl[-1], dim=posz.shape[-1], dtype=posz.dtype
+        leaf_data.igroup, leaf_data.halfext, leaf_data.spl, rlink=rlink, size_child=len(posz),
+        num=leaf_data.spl[-1]
     )
     part_igroup = jnp.asarray(part_igroup, dtype=jnp.int32)
 
@@ -403,8 +411,6 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         "No space for top-level splits\nHint: Increase alloc_fac_nodes."
     )
 
-    lvl_max = th.info().max_lvl()
-    node_lvl = th.lvl.append(jnp.full(size, lvl_max), nsup, fill_value=lvl_max, resize=True)
     l2p = th.splits_leaf_to_part()
 
     # initialize labels of top-level
@@ -415,24 +421,25 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         (size_links, 4), levels=th.num_planes()+1, dtype=jnp.int32, vma=get_vma(rank)
     )
 
+    halfext = _fof_halfext_with_supernodes(th, nsup)
+
     def handle_plane(i: int, carry: Tuple[jax.Array, InteractionList, PackedArray]):
         level = th.num_planes() - 1 - i
         parent_igroup, ilist, link_data = carry
 
-        parent_lvl = node_lvl.get(level+1, size)
         parent_spl = spl_n2n.get(level+1, size+1)
 
         igroup = _node_to_child_label(
-            parent_igroup, parent_lvl, parent_spl, rlink=rlink, num=th.num(level),
-            dim=th.geom_cent.data.shape[-1], dtype=th.geom_cent.data.dtype
+            parent_igroup, halfext.get(level+1, size), parent_spl,
+            rlink=rlink, num=th.num(level)
         )
 
-        poslvl = PosLvl(pos=th.geom_cent.get(level, size), lvl=th.lvl.get(level, size))
+        geometry = _fof_geometry(th, level, size)
         pid = l2p[th.ispl_n2l.get(level, size)] # first particle id in each node
         
         # Request the remote node children that we need to interact with
-        (poslvl, ids, pid), parent_spl, dev_spl = all_to_all_request_children(
-            ilist.dev_spl, ilist.ids, parent_spl, (poslvl, jnp.arange(size, dtype=jnp.int32), pid),
+        (geometry, ids, pid), parent_spl, dev_spl = all_to_all_request_children(
+            ilist.dev_spl, ilist.ids, parent_spl, (geometry, jnp.arange(size, dtype=jnp.int32), pid),
             axis_name=axis_name, err_hint_child="\nHint: Increase alloc_fac_nodes.",
             err_hint_parent="\nHint: Increase alloc_fac_nodes."
         )
@@ -444,7 +451,7 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         igroup = jnp.where(irank==rank, igroup, jnp.arange(size, dtype=jnp.int32))
 
         igroup_new, ilist = _fof_node2node(
-            ilist, parent_spl, poslvl, igroup, rlink=rlink, boxsize=boxsize
+            ilist, parent_spl, geometry, igroup, rlink=rlink, boxsize=boxsize
         )
         # Save cross-task links for later
         links, num_links = _distr_detect_new_cross_task_links(igroup, igroup_new, pid, dev_spl)
@@ -460,7 +467,7 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         0, th.num_planes(), handle_plane, (igroup, ilist, link_data)
     )
 
-    node_data = FofNodeData(th.lvl.get(0, size), igroup, spl=l2p)
+    node_data = FofNodeData(igroup, spl=l2p, halfext=halfext.get(0, size))
 
     return node_data, ilist, link_data
 _distr_fof_dual_walk.jit = jax.jit(
@@ -478,8 +485,8 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
     size = len(posz)
 
     iseg = _node_to_child_label(
-        node_data.igroup, node_data.lvl, node_data.spl, rlink=rlink, size_child=size,
-        num=node_data.spl[-1], dim=posz.shape[-1], dtype=posz.dtype
+        node_data.igroup, node_data.halfext, node_data.spl, rlink=rlink, size_child=size,
+        num=node_data.spl[-1]
     )
 
     numpart = node_data.spl[-1]
@@ -850,7 +857,7 @@ def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0.,
     )
 
     if (output_order == "input") and (idz is not None):
-        igroup = igroupz.at[idz].set(idz[igroupz])
+        igroup = igroupz.at[idz].set(idz[igroupz].astype(igroupz.dtype))
 
         return part, igroup
     else:

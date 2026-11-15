@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig
-from .data import PosLvl, PosLvlNum, InteractionList, PosId, TreeHierarchy, RankIdx
+from .data import PosHalfExtNum, InteractionList, PosId, TreeHierarchy, RankIdx
 from .data import Pos, RankIdx, get_pos, get_num, get_num_total
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
@@ -64,7 +64,7 @@ _knn_leaf2leaf.jit = jax.jit(_knn_leaf2leaf, static_argnames=("k", "boxsize"))
 def _knn_node2node_ilist(
         ilist: InteractionList,
         spl_parent: jax.Array,
-        node_data: PosLvlNum,
+        node_data: PosHalfExtNum,
         k: int = 32,
         boxsize: float = 0.) -> InteractionList:
     boxsize = 0. if boxsize is None else boxsize
@@ -81,7 +81,7 @@ def _knn_node2node_ilist(
     nodes_npart = jnp.asarray(node_data.npart, dtype=jnp.int32)
 
     size = len(node_data.pos)
-    poslvl = node_data.pos_lvl()
+    node_geometry = node_data.pos_halfext()
 
     outputs = (
         jax.ShapeDtypeStruct((size,), jnp.float32), # radii buffer (temporary)
@@ -91,7 +91,7 @@ def _knn_node2node_ilist(
     )
 
     radii, ispl, il, ilr2 = jax.ffi.ffi_call("KnnNode2Node", outputs)(
-        ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, poslvl, nodes_npart,
+        ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_geometry, nodes_npart,
         k=np.int32(k), blocksize_fill=np.uint64(32), blocksize_sort=np.uint64(64),
         boxsize=np.float32(boxsize), dim=np.int32(node_data.pos.shape[-1])
     )
@@ -136,7 +136,7 @@ _segment_sort.jit = jax.jit(_segment_sort, static_argnames="smem_size")
 # ------------------------------------------------------------------------------------------------ #
 
 def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None, 
-                   alloc_fac_ilist: float = 32.) -> InteractionList:
+                   alloc_fac_ilist: float = 32., return_counts: bool = False) -> InteractionList | tuple[InteractionList, jax.Array]:
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
@@ -161,14 +161,15 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
         "No space for top-level splits\nHint: Increase alloc_fac_nodes."
     )
 
-    def handle_level(i, ilist: InteractionList):
+    def handle_level(i, carry):
+        ilist, counts = carry
         level = nlevels - i - 1
         
         parent_spl = spl_n2n.get(level+1, size+1)
 
-        node_data = PosLvlNum(
-            pos=th.geom_cent.get(level, size),
-            lvl=th.lvl.get(level, size),
+        node_data = PosHalfExtNum(
+            pos=th.bbox_cent.get(level, size),
+            halfext=th.bbox_halfext.get(level, size),
             npart=th.npart(level, size=size, ptype=0)
         )
 
@@ -188,15 +189,15 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
             ilist = replace(ilist, ids=ids, dev_spl=dev_spl)
             ilist = simplify_interaction_list(ilist)
         
-        return ilist
+        return ilist, counts.at[level].set(ilist.ispl[-1])
 
-    ilist = jax.lax.fori_loop(0, nlevels, handle_level, ilist, unroll=True)
-    
-    return ilist
-_knn_dual_walk.jit = jax.jit(_knn_dual_walk, static_argnames=["k", "boxsize", "alloc_fac_ilist"])
+    ilist, counts = jax.lax.fori_loop(0, nlevels, handle_level,
+        (ilist, jnp.zeros(nlevels, dtype=jnp.int32)), unroll=True)
+    return (ilist, counts) if return_counts else ilist
+_knn_dual_walk.jit = jax.jit(_knn_dual_walk, static_argnames=["k", "boxsize", "alloc_fac_ilist", "return_counts"])
 _knn_dual_walk.smap = shard_map_constructor(_knn_dual_walk,
-    in_specs=(P(-1), None, None, None),
-    static_argnames=("k", "boxsize", "alloc_fac_ilist")
+    in_specs=(P(-1), None, None, None, None),
+    static_argnames=("k", "boxsize", "alloc_fac_ilist", "return_counts")
 )
 
 # ------------------------------------------------------------------------------------------------ #

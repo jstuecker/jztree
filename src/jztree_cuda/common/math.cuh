@@ -546,6 +546,12 @@ __device__ __forceinline__ NodeWithExt<dim,tvec> NodeLvlToHalfExt(Node<dim,tvec>
     };
 }
 
+// Explicit bounding boxes already contain their half-extents.
+template <int dim, typename tvec>
+__device__ __forceinline__ NodeWithExt<dim,tvec> NodeLvlToHalfExt(NodeWithExt<dim,tvec> node) {
+    return node;
+}
+
 template<int dim, typename tvec>
 __device__ __forceinline__ Vec<dim,tvec> LvlToCenter(const Vec<dim,tvec> pos, const int level) {
     Vec<dim,int32_t> l = lvl_vec<dim>(level);

@@ -438,7 +438,7 @@ template <int kbins, int dim, typename tvec>
 __global__ void KnnNode2NodeFindRmax(
     ConstInteractionList par_ilist,
     const int* parent_spl,
-    const Node<dim,tvec>* nodes,
+    const NodeWithExt<dim,tvec>* nodes,
     const int* nodes_npart,
     float* rmax_out,
     int k,
@@ -455,9 +455,9 @@ __global__ void KnnNode2NodeFindRmax(
     for(int iqoff = inodeQ_start; iqoff < inodeQ_end; iqoff += blockDim.x) {
         // we set overhead threads to the last node to avoid adding many conditionals
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1); 
-        Node<dim,tvec> nodeQ = nodes[inodeQ];
+        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
         Vec<dim,tvec> xQ = nodeQ.center;
-        Vec<dim,tvec> extQ = LvlToHalfExt<dim,tvec>((int)nodeQ.level);
+        Vec<dim,tvec> extQ = nodeQ.extent;
 
         SortedNearestKWithCounts<kbins> nearestK(k, INFINITY);
 
@@ -484,9 +484,9 @@ __global__ void KnnNode2NodeFindRmax(
             for(int itoff=inodeT_start; itoff < inodeT_end; itoff += blockDim.x) {
                 int ilT = itoff + threadIdx.x;
                 if(ilT < inodeT_end) {
-                    Node<dim,tvec> nodeT = nodes[ilT];
+                    NodeWithExt<dim,tvec> nodeT = nodes[ilT];
                     xT[threadIdx.x] = nodeT.center;
-                    extT[threadIdx.x] = LvlToHalfExt<dim,tvec>((int)nodeT.level);
+                    extT[threadIdx.x] = nodeT.extent;
                     npartT[threadIdx.x] = nodes_npart[ilT];
                 }
                 __syncthreads();
@@ -510,11 +510,11 @@ __global__ void KnnNode2NodeFindRmax(
     }
 }
 
-template<int pass, int dim, typename tvec>
+template <int pass, int dim, typename tvec>
 __global__ void KnnNode2NodeCountInsert(
     ConstInteractionList par_ilist,
     const int* parent_spl,
-    const Node<dim,tvec>* nodes,
+    const NodeWithExt<dim,tvec>* nodes,
     const float* node_rmax2,
     int* node_icount,
     InteractionList node_ilist,
@@ -532,9 +532,9 @@ __global__ void KnnNode2NodeCountInsert(
     int inodeQ_start = parent_spl[parentQ], inodeQ_end = parent_spl[parentQ + 1];
     for(int iqoff = inodeQ_start; iqoff < inodeQ_end; iqoff += blockDim.x) {
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1);
-        Node<dim,tvec> nodeQ = nodes[inodeQ];
+        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
         Vec<dim,tvec> xQ = nodeQ.center;
-        Vec<dim,tvec> extQ = LvlToHalfExt<dim,tvec>((int)nodeQ.level);
+        Vec<dim,tvec> extQ = nodeQ.extent;
         float rmaxQ2 = node_rmax2[inodeQ];
         int out_offset = node_ilist.spl[inodeQ];
 
@@ -560,9 +560,9 @@ __global__ void KnnNode2NodeCountInsert(
             for(int itoff=inodeT_start; itoff < inodeT_end; itoff += blockDim.x) {
                 int ilT = itoff + threadIdx.x;
                 if(ilT < inodeT_end) {
-                    Node<dim,tvec> nodeT = nodes[ilT];
+                    NodeWithExt<dim,tvec> nodeT = nodes[ilT];
                     xT[threadIdx.x] = nodeT.center;
-                    extT[threadIdx.x] = LvlToHalfExt<dim,tvec>((int)nodeT.level);
+                    extT[threadIdx.x] = nodeT.extent;
                 }
                 __syncthreads();
                 for(int j = 0; j < min(inodeT_end - itoff, blockDim.x); j++) {
@@ -601,14 +601,14 @@ __global__ void KnnNode2NodeCountInsert(
 /*                                          Host function                                         */
 /* ---------------------------------------------------------------------------------------------- */
 
-template<int dim, typename tvec>
+template <int dim, typename tvec>
 std::string KnnNode2Node(
     cudaStream_t stream,
     const int32_t* parent_ilist_spl,
     const int32_t* parent_ilist_ioth,
     const float* parent_ilist_r2,
     const int32_t* parent_spl,
-    const Node<dim,tvec>* nodes,
+    const NodeWithExt<dim,tvec>* nodes,
     const int32_t* nodes_npart,
     // outputs
     float* node_rmax2,
@@ -694,6 +694,7 @@ std::string KnnNode2Node(
     
     return std::string();
 }
+
 
 /* ---------------------------------------------------------------------------------------------- */
 /*                                           SegmentSort                                          */

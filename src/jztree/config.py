@@ -14,7 +14,12 @@ class RegularizationConfig():
 
 @dataclass(unsafe_hash=True, slots=True)
 class TreeConfig():
-    """Config dataclass controlling tree structure and allocation."""
+    """Config dataclass controlling tree structure and allocation.
+
+    Every tree stores fitted bounding boxes and Morton levels. ``mass_centered``
+    selects whether center() returns mass centers or reconstructed Morton centers;
+    kNN and FoF always traverse fitted bounds.
+    """
     # structure:
     max_leaf_size: int = 32
     coarse_fac: float = 6.0
@@ -29,6 +34,7 @@ class TreeConfig():
 
     # other:
     mass_centered: bool = False
+
 
 @dataclass(unsafe_hash=True, slots=True)
 class FofCatalogueConfig():

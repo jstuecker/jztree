@@ -22,7 +22,9 @@ jax.ffi.register_ffi_target("SearchSortedZ", ffi_sort.SearchSortedZ(), platform=
 jax.ffi.register_ffi_target("FlagLeafBoundaries", ffi_tree.FlagLeafBoundaries(), platform="CUDA")
 jax.ffi.register_ffi_target("FindNodeBoundaries", ffi_tree.FindNodeBoundaries(), platform="CUDA")
 jax.ffi.register_ffi_target("GetNodeGeometry", ffi_tree.GetNodeGeometry(), platform="CUDA")
+jax.ffi.register_ffi_target("ReconstructMortonCenters", ffi_tree.ReconstructMortonCenters(), platform="CUDA")
 jax.ffi.register_ffi_target("GetBoundaryExtendPerLevel", ffi_tree.GetBoundaryExtendPerLevel(), platform="CUDA")
+jax.ffi.register_ffi_target("ReduceNodeBounds", ffi_tree.ReduceNodeBounds(), platform="CUDA")
 jax.ffi.register_ffi_target("CenterOfMass", ffi_tree.CenterOfMass(), platform="CUDA")
 jax.ffi.register_ffi_target("FlagInteractingNodes", ffi_tree.FlagInteractingNodes(), platform="CUDA")
 
@@ -778,6 +780,70 @@ def _get_tree_mass_centers(part: PosMass, ispl_n2n: PackedArray) -> Tuple[Packed
 
     return node_mcent, node_mass
 
+def _reduce_node_bounds(lower, upper, splits, num_nodes, *, leaf=False):
+    """Reduce contiguous ranges with leaf warps / parent threads; padding is empty."""
+    assert lower.dtype == upper.dtype and lower.shape == upper.shape
+    assert lower.dtype in (jnp.float32, jnp.float64)
+    assert splits.ndim == 1 and lower.ndim == 2
+    shape = jax.ShapeDtypeStruct((len(splits)-1, lower.shape[1]), lower.dtype)
+    lo, hi = jax.ffi.ffi_call("ReduceNodeBounds", (shape, shape))(
+        jnp.asarray(splits, dtype=jnp.int32), lower, upper,
+        jnp.asarray(num_nodes, dtype=jnp.int32).reshape(1),
+        leaf=bool(leaf), block_size=np.uint64(128))
+    return pcast_like(lo, lower), pcast_like(hi, upper)
+
+_reduce_node_bounds.jit = jax.jit(_reduce_node_bounds, static_argnames=["leaf"])
+
+
+def _reconstruct_morton_centers(pos, level, num):
+    """Apply the native Morton-cell rounding rules to points inside fitted boxes."""
+    result = jax.ffi.ffi_call(
+        "ReconstructMortonCenters", jax.ShapeDtypeStruct(pos.shape, pos.dtype))(
+            pos, jnp.asarray(level, dtype=jnp.int32),
+            jnp.asarray(num, dtype=jnp.int32).reshape(1), block_size=np.uint64(128))
+    return pcast_like(result, pos)
+
+
+def _get_bounding_boxes(pos, ispl_n2n: PackedArray, prop_spl: jax.Array):
+    """Fit leaf bounds, then aggregate min/max upward without changing topology.
+
+    CUDA reduces contiguous particle/child ranges.
+    Padded particles/nodes do not contribute. Bounds use ordinary coordinates;
+    periodic wrapping remains a distance operation in the traversal.
+    """
+    size = ispl_n2n.size() - 1
+    shape = (ispl_n2n.size() - ispl_n2n.nlevels(), pos.shape[-1])
+
+    lo, hi = _reduce_node_bounds(pos, pos, ispl_n2n.get(0, size+1), ispl_n2n.num(0)-1, leaf=True)
+    lower = PackedArray.from_data(jnp.full(shape, jnp.inf, dtype=pos.dtype),
+                                  prop_spl, fill_values=jnp.inf)
+    upper = PackedArray.from_data(jnp.full(shape, -jnp.inf, dtype=pos.dtype),
+                                  prop_spl, fill_values=-jnp.inf)
+    # Store raw extrema; never feed rounded center/extent back into the reduction.
+    for level in range(ispl_n2n.nlevels()):
+        if level:
+            lo, hi = _reduce_node_bounds(lo, hi, ispl_n2n.get(level, size+1), ispl_n2n.num(level)-1)
+        lower = lower.set(level, lo, num=ispl_n2n.num(level)-1)
+        upper = upper.set(level, hi, num=ispl_n2n.num(level)-1)
+    valid = jnp.isfinite(lower.data) & jnp.isfinite(upper.data)
+    lo = jnp.where(valid, lower.data, 0.)
+    hi = jnp.where(valid, upper.data, 0.)
+    # Avoid overflow in both same-sign sums and opposite-sign differences.
+    # The barriers prevent XLA from reassociating this into (lo + hi) / 2.
+    halfdiff = jax.lax.optimization_barrier((hi - lo) * 0.5)
+    halfsum = jax.lax.optimization_barrier(lo + hi) * 0.5
+    center = jnp.where(jnp.signbit(lo) == jnp.signbit(hi), lo + halfdiff, halfsum)
+    # Preserve coincident coordinates exactly, including subnormals and signed zero.
+    center = jnp.where(lo == hi, lo, center)
+    extent = jnp.maximum(center - lo, hi - center)
+    # Outward rounding protects both subtraction used above and reconstructed bounds.
+    extent = jnp.where(extent > 0, jnp.nextafter(extent, jnp.inf), extent)
+    center = jnp.where(valid, center, jnp.nan)
+    extent = jnp.where(valid, extent, jnp.nan)
+    return (PackedArray.from_data(center, prop_spl, fill_values=jnp.nan),
+        PackedArray.from_data(extent, prop_spl, fill_values=jnp.nan))
+
+
 def build_tree_hierarchy(
         partz: PosMass | jax.Array,
         cfg_tree: TreeConfig,
@@ -826,17 +892,16 @@ def build_tree_hierarchy(
 
     # We can handle all levels at once for node geometry:
     ispl_n2p = ispl_l2p[ispl_n2l.data] # node to particle relation
-    lvl, geom_cent = get_node_geometry(
-        posz, ispl_n2p[:-1], ispl_n2p[1:], num=ispl_n2l.nfilled()-1, result="lvl_cent"
+    lvl = get_node_geometry(
+        posz, ispl_n2p[:-1], ispl_n2p[1:], num=ispl_n2l.nfilled()-1, result="lvl"
     )
     # However, the splits are discontinuous at level boundaries. We have to delete the extra entries
     lvl = jnp.delete(lvl, ispl_n2l.ispl[1:-1]-1, assume_unique_indices=True)
-    geom_cent = jnp.delete(geom_cent, ispl_n2l.ispl[1:-1]-1, axis=0, assume_unique_indices=True)
 
     # node property arrays are on each level one element smaller than the splitting point arrays
     prop_array_spl = cumsum_starting_with_zero(ispl_n2n.ispl[1:] - ispl_n2n.ispl[:-1] - 1)
     lvl = PackedArray.from_data(lvl, prop_array_spl, fill_values=-2000)
-    geom_cent = PackedArray.from_data(geom_cent, prop_array_spl, fill_values=jnp.nan)
+    bbox_cent, bbox_halfext = _get_bounding_boxes(posz, ispl_n2n, prop_array_spl)
 
     if cfg_tree.mass_centered:
         assert hasattr(partz, "mass"), "To use mass centering, please provide PosMass input"
@@ -847,7 +912,7 @@ def build_tree_hierarchy(
     size_leaves = _estimate_node_number(np_per_dev, cfg_tree.max_leaf_size)
     th = TreeHierarchy(
         size_leaves, ispl_n2n, ispl_n2l, ispl_per_type,
-        lvl, geom_cent,
+        lvl, bbox_cent, bbox_halfext,
         mass = nmass, mass_cent = nmass_cent
     )
     

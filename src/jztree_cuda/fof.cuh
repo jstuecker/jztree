@@ -43,12 +43,11 @@ template<int dim, typename tvec>
 __global__ void NodeToChildLabel(
     const int* __restrict__ parent_igroup,
     const bool* __restrict__ parent_is_local,
-    const int* __restrict__ parent_lvl,
+    const Vec<dim,tvec>* __restrict__ parent_halfext,
     const int* __restrict__ parent_spl,
     int* __restrict__ node_igroup,
     const int size_parent,
-    const float r2link,
-    const bool double_precision
+    const float r2link
 ) {
     int node = blockIdx.x;
     if(node >= size_parent || !parent_is_local[node])
@@ -56,14 +55,14 @@ __global__ void NodeToChildLabel(
     int node_root = parent_igroup[node];
     if(node_root >= size_parent || !parent_is_local[node_root])
         return;
-    tvec L2 = LvlToExt<dim,tvec>(parent_lvl[node]).norm2();
+    tvec L2 = parent_halfext[node].norm2() * static_cast<tvec>(4);
 
     int inode_start = parent_spl[node], inode_end = parent_spl[node + 1];
     for(int inode = inode_start + threadIdx.x; inode < inode_end; inode += blockDim.x) {
         if((node_root == node) && (L2 > r2link)) { // node points to self, it was not linked anywhere
             node_igroup[inode] = inode;
         }
-        else { 
+        else {
             // If our node is linked, then we inherit the label of the first child of its root
             node_igroup[inode] = parent_spl[node_root];
         }
@@ -75,7 +74,7 @@ __global__ void NodeFof_Link_Count_Insert(
     const int* __restrict__ parent_ilist_splits,
     const int* __restrict__ parent_ilist,
     const int* __restrict__ spl,
-    const Node<dim,tvec>* __restrict__ nodes,
+    const NodeWithExt<dim,tvec>* __restrict__ nodes,
     const int* __restrict__ node_ilist_spl, // Input (pass 2)
     int* __restrict__ node_igroup, // Output (pass 0) and Input (pass 0-2)
     int* __restrict__ interaction_count, // Output (pass 1)
@@ -103,7 +102,7 @@ __global__ void NodeFof_Link_Count_Insert(
         // we set overhead threads to the last node to avoid adding many conditionals
         int inodeQ = min(iqoff + threadIdx.x, inodeQ_end - 1); 
         bool valid = iqoff + threadIdx.x < inodeQ_end;
-        NodeWithExt<dim,tvec> nodeQ = NodeLvlToHalfExt<dim,tvec>(nodes[inodeQ]);
+        NodeWithExt<dim,tvec> nodeQ = nodes[inodeQ];
         
         PrefetchList<int> pf_ilist(parent_ilist, parent_ilist_splits[parentQ], parent_ilist_splits[parentQ + 1]);
 
@@ -130,7 +129,7 @@ __global__ void NodeFof_Link_Count_Insert(
                 int inodeT = itoff + threadIdx.x;
 
                 if(inodeT < inodeT_end) {
-                    nodeT[threadIdx.x] = NodeLvlToHalfExt<dim,tvec>(nodes[inodeT]);
+                    nodeT[threadIdx.x] = nodes[inodeT];
                     igroupT[threadIdx.x] = node_igroup[inodeT];
                 }
                 __syncthreads();
@@ -213,7 +212,7 @@ std::string FofNode2Node(
     const int*  parent_ilist_spl,
     const int*  parent_ilist,
     const int*  parent_spl,
-    const Node<dim,tvec>*  nodes,
+    const NodeWithExt<dim,tvec>* nodes,
     const int*  node_igroup_in,
     int*  node_igroup,
     int*  node_ilist_spl,
@@ -282,6 +281,7 @@ std::string FofNode2Node(
     
     return std::string();
 }
+
 
 /* ---------------------------------------------------------------------------------------------- */
 /*                              Kernels for particle-particle linking                             */

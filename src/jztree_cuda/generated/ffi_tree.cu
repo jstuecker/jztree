@@ -632,6 +632,155 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 
 /* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: ReduceNodeBounds                          */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+
+ffi::Error ReduceNodeBoundsFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer isplit,
+    ffi::AnyBuffer lower,
+    ffi::AnyBuffer upper,
+    ffi::AnyBuffer num_nodes,
+    ffi::Result<ffi::AnyBuffer> lower_out,
+    ffi::Result<ffi::AnyBuffer> upper_out,
+    bool leaf,
+    size_t block_size
+) {
+    int size_nodes = isplit.element_count() - 1;
+
+    int dim = lower.dimensions()[1];
+    DT tvec = lower.element_type();
+    dim3 blockDim(block_size);
+    dim3 gridDim(div_ceil(size_nodes, leaf ? block_size / 32 : block_size));
+    size_t smem = 0;
+
+    // Build a bundled argument list for cudaLaunchKernel
+    void* isplit_arg = isplit.untyped_data();
+    void* lower_arg = lower.untyped_data();
+    void* upper_arg = upper.untyped_data();
+    void* num_nodes_arg = num_nodes.untyped_data();
+    void* lower_out_arg = lower_out->untyped_data();
+    void* upper_out_arg = upper_out->untyped_data();
+    void* args[] = {
+        &isplit_arg,
+        &lower_arg,
+        &upper_arg,
+        &num_nodes_arg,
+        &lower_out_arg,
+        &upper_out_arg,
+        &size_nodes,
+        &leaf
+    };
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = const void*;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<2, float>)},
+        {{2, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<2, double>)},
+        {{3, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<3, float>)},
+        {{3, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<3, double>)},
+        {{4, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<4, float>)},
+        {{4, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<4, double>)},
+        {{5, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<5, float>)},
+        {{5, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<5, double>)},
+        {{6, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<6, float>)},
+        {{6, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<6, double>)},
+        {{7, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<7, float>)},
+        {{7, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<7, double>)},
+        {{8, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<8, float>)},
+        {{8, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<8, double>)},
+        {{9, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<9, float>)},
+        {{9, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<9, double>)},
+        {{10, DT::F32},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<10, float>)},
+        {{10, DT::F64},
+            reinterpret_cast<TFunc>(&ReduceNodeBounds<10, double>)}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in ReduceNodeBoundsFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    const void* instance = it->second;
+
+    cudaLaunchKernel(
+        instance,
+        gridDim,
+        blockDim,
+        args,
+        smem,
+        stream
+    );
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    ReduceNodeBoundsFFI,
+    ReduceNodeBoundsFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* isplit */
+        .Arg<ffi::AnyBuffer>() /* lower */
+        .Arg<ffi::AnyBuffer>() /* upper */
+        .Arg<ffi::AnyBuffer>() /* num_nodes */
+        .Ret<ffi::AnyBuffer>() /* lower_out */
+        .Ret<ffi::AnyBuffer>() /* upper_out */
+        .Attr<bool>("leaf")
+        .Attr<size_t>("block_size"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
 /*                             FFI call to CUDA kernel: FlagInteractingNodes                      */
 /* ---------------------------------------------------------------------------------------------- */
 
@@ -699,11 +848,151 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 /*                               Module declaration through nanobind                              */
 /* ---------------------------------------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: ReconstructMortonCenters                  */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+
+ffi::Error ReconstructMortonCentersFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer pos,
+    ffi::AnyBuffer level,
+    ffi::AnyBuffer num_nodes,
+    ffi::Result<ffi::AnyBuffer> center,
+    size_t block_size
+) {
+    int size_nodes = level.element_count();
+
+    int dim = pos.dimensions()[1];
+    DT tvec = pos.element_type();
+    dim3 blockDim(block_size);
+    dim3 gridDim(div_ceil(size_nodes, block_size));
+    size_t smem = 0;
+
+    // Build a bundled argument list for cudaLaunchKernel
+    void* pos_arg = pos.untyped_data();
+    void* level_arg = level.untyped_data();
+    void* num_nodes_arg = num_nodes.untyped_data();
+    void* center_arg = center->untyped_data();
+    void* args[] = {
+        &pos_arg,
+        &level_arg,
+        &num_nodes_arg,
+        &center_arg,
+        &size_nodes
+    };
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = const void*;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<2, float>)},
+        {{2, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<2, double>)},
+        {{3, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<3, float>)},
+        {{3, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<3, double>)},
+        {{4, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<4, float>)},
+        {{4, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<4, double>)},
+        {{5, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<5, float>)},
+        {{5, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<5, double>)},
+        {{6, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<6, float>)},
+        {{6, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<6, double>)},
+        {{7, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<7, float>)},
+        {{7, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<7, double>)},
+        {{8, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<8, float>)},
+        {{8, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<8, double>)},
+        {{9, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<9, float>)},
+        {{9, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<9, double>)},
+        {{10, DT::F32},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<10, float>)},
+        {{10, DT::F64},
+            reinterpret_cast<TFunc>(&ReconstructMortonCenters<10, double>)}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in ReconstructMortonCentersFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    const void* instance = it->second;
+
+    cudaLaunchKernel(
+        instance,
+        gridDim,
+        blockDim,
+        args,
+        smem,
+        stream
+    );
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    ReconstructMortonCentersFFI,
+    ReconstructMortonCentersFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* pos */
+        .Arg<ffi::AnyBuffer>() /* level */
+        .Arg<ffi::AnyBuffer>() /* num_nodes */
+        .Ret<ffi::AnyBuffer>() /* center */
+        .Attr<size_t>("block_size"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
 NB_MODULE(ffi_tree, m) {
+    m.def("ReconstructMortonCenters", []() { return EncapsulateFfiCall(&ReconstructMortonCentersFFI); });
     m.def("FlagLeafBoundaries", []() { return EncapsulateFfiCall(&FlagLeafBoundariesFFI); });
     m.def("FindNodeBoundaries", []() { return EncapsulateFfiCall(&FindNodeBoundariesFFI); });
     m.def("GetBoundaryExtendPerLevel", []() { return EncapsulateFfiCall(&GetBoundaryExtendPerLevelFFI); });
     m.def("GetNodeGeometry", []() { return EncapsulateFfiCall(&GetNodeGeometryFFI); });
+    m.def("ReduceNodeBounds", []() { return EncapsulateFfiCall(&ReduceNodeBoundsFFI); });
     m.def("CenterOfMass", []() { return EncapsulateFfiCall(&CenterOfMassFFI); });
     m.def("FlagInteractingNodes", []() { return EncapsulateFfiCall(&FlagInteractingNodesFFI); });
 }
