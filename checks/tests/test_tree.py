@@ -1,7 +1,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jztree.data import LevelInfo, PosMass, TreeHierarchy
+from jztree.data import LevelInfo, Pos, PosMass, TreeHierarchy, pad_particles
 import pytest
 import numpy.testing as npt
 from jztree.config import TreeConfig
@@ -174,3 +174,97 @@ def test_tree_nans(pos_mass_z: PosMass):
     assert th1.lvl.all_equal(th2.lvl)
     assert th1.mass.all_equal(th2.mass)
     assert th1.mass_cent.all_equal(th2.mass_cent)
+
+
+@pytest.mark.shrink_in_quick
+@pytest.mark.parametrize("dim,dtype", [(3, jnp.float32), (2, jnp.float64)])
+def test_node_bounds(dim, dtype):
+    with jax.enable_x64():
+        pos = np.random.default_rng(15).uniform(-1., 1., (512, dim))
+        pos[:, -1] = .375  # Include a zero-width axis.
+        pz, th = jz.tree.zsort_and_tree.jit(jnp.asarray(pos, dtype=dtype), TreeConfig(max_leaf_size=48, coarse_fac=8., stop_coarsen=32))
+        pz = np.asarray(pz)
+        for level in range(th.num_planes()):
+            num = int(th.num(level))
+            lo, hi = np.split(np.asarray(th.bounds.get(level))[:num], 2, axis=-1)
+            splits = np.asarray(th.splits_leaf_to_part())[np.asarray(th.ispl_n2l.get(level, num+1))]
+            for i in range(num):
+                points = pz[splits[i]:splits[i+1]]
+                np.testing.assert_array_equal(lo[i], points.min(axis=0))
+                np.testing.assert_array_equal(hi[i], points.max(axis=0))
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("dim", [2, 3])
+@pytest.mark.parametrize("leaf", [True, False])
+def test_cuda_bounds_ragged_ranges(dtype, dim, leaf):
+    """Exact extrema across empty, partial-warp and multi-iteration ranges."""
+    with jax.enable_x64():
+        rng = np.random.default_rng(123)
+        lo = rng.normal(size=(1200, dim)).astype(np.dtype(dtype))
+        hi = lo if leaf else lo + abs(rng.normal(size=lo.shape)).astype(lo.dtype)
+        # Five live nodes; unused slots deliberately point into NaN padding.
+        lo[1060:] = np.nan
+        hi[1060:] = np.nan
+        splits = np.array([0, 0, 1, 33, 97, 1060, 1200, 1200, 1200], dtype=np.int32)
+        actual = jz.tree._reduce_node_bounds.jit(
+            jnp.asarray(lo if leaf else np.concatenate((lo, hi), axis=-1)),
+            jnp.asarray(splits), jnp.int32(5), leaf=leaf)
+        actual_lo, actual_hi = np.split(np.asarray(actual), 2, axis=-1)
+        expected_lo = np.full((8, dim), np.inf, dtype=lo.dtype)
+        expected_hi = np.full((8, dim), -np.inf, dtype=lo.dtype)
+        for i in range(5):
+            if splits[i] < splits[i+1]:
+                expected_lo[i] = lo[splits[i]:splits[i+1]].min(axis=0)
+                expected_hi[i] = hi[splits[i]:splits[i+1]].max(axis=0)
+        np.testing.assert_array_equal(actual_lo, expected_lo)
+        np.testing.assert_array_equal(actual_hi, expected_hi)
+
+
+_reference_geometry = jax.jit(get_node_geometry, static_argnames=("result",))
+_geom_cent = jax.jit(lambda tree: tree.geom_cent)
+
+
+@pytest.mark.shrink_in_quick
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("dim", [3, 2])
+def test_geom_cent(dtype, dim):
+    """Compare particle-based geometry with reconstruction from node bounds."""
+    with jax.enable_x64():
+        rng = np.random.default_rng(9)
+        boundary = dtype(.5)
+        maximum = dtype(np.finfo(dtype).max)
+        subnormal = np.nextafter(dtype(0), dtype(1))
+        cases = [rng.uniform(-1, 1, (128, dim)).astype(dtype)]
+        # Cell boundaries on either side of zero, coincident coordinates,
+        # subnormals and extreme finite coordinates.
+        for values in [
+            [np.nextafter(boundary, dtype(0)), boundary, np.nextafter(boundary, dtype(1))],
+            [-boundary, np.nextafter(-boundary, dtype(-1)), np.nextafter(-boundary, dtype(0))],
+            [dtype(.375)], [dtype(0), dtype(-0.)],
+            [-subnormal, dtype(0), subnormal], [dtype(np.finfo(dtype).tiny)],
+            [np.nextafter(maximum, dtype(0)), maximum], [-maximum, maximum],
+        ]:
+            cases.append(np.resize(np.asarray(values, dtype=dtype), (128, dim)))
+        for i, pos in enumerate(cases):
+            part = Pos(pos=jnp.asarray(pos), num=len(pos), num_total=len(pos))
+            if i == 0:
+                part = pad_particles(part, 32)
+            partz, tree = jz.tree.zsort_and_tree.jit(part, TreeConfig(stop_coarsen=16))
+            # Reference uses particle endpoints; the property uses reduced node minima.
+            splits = tree.ispl_n2n.get(0)[tree.ispl_n2l.data]
+            levels, centers = _reference_geometry(
+                partz.pos, splits[:-1], splits[1:], num=tree.ispl_n2l.nfilled()-1,
+                result="lvl_cent")
+            remove = tree.ispl_n2l.ispl[1:-1]-1
+            centers = jnp.delete(centers, remove, axis=0, assume_unique_indices=True)
+            levels = jnp.delete(levels, remove, assume_unique_indices=True)
+            restored = _geom_cent(tree)
+            n = int(tree.lvl.nfilled())
+            uint = np.uint32 if dtype == np.float32 else np.uint64
+            np.testing.assert_array_equal(np.asarray(restored.data)[:n].view(uint),
+                                          np.asarray(centers)[:n].view(uint))
+            np.testing.assert_array_equal(tree.lvl.data, levels)
+            np.testing.assert_array_equal(restored.ispl, tree.lvl.ispl)
+            assert np.isnan(np.asarray(restored.data)[n:]).all()
+            assert np.isnan(np.asarray(restored.fill_values)).all()

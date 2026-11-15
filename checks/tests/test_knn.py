@@ -1,9 +1,11 @@
+from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
 import numpy as np
 from scipy.spatial import cKDTree
-from jztree.config import KNNConfig
+from jztree.config import KNNConfig, TreeConfig
+from jztree.data import Pos, PosMass, pad_particles
 import jztree as jz
 from jztree_utils import ics
 
@@ -159,3 +161,62 @@ def test_io_order():
     print("ids also depent on input order used to define the data")
     assert jnp.all(inn00[idz] == idz[innzz])
     assert jnp.all(inn0z == innzz)
+
+
+def _search_config():
+    return KNNConfig(tree=replace(KNNConfig().tree, stop_coarsen=32, regularization=None))
+
+
+@pytest.mark.shrink_in_quick
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_knn_degenerate_inputs(dtype):
+    with jax.enable_x64():
+        for kind in ["sheet", "duplicates", "periodic", "coincident"]:
+            pos = np.random.default_rng(15).uniform(size=(2048, 3))
+            if kind == "coincident":
+                pos[:] = .375
+            elif kind == "sheet":
+                pos[:, 2] *= 1e-5
+            elif kind == "duplicates":
+                pos[1024:] = pos[:1024]
+            elif kind == "periodic":
+                pos[:, 0] = np.where(pos[:, 0] < .5, pos[:, 0]*.01, .99+pos[:, 0]*.01)
+            box = 1. if kind == "periodic" else None
+            pos = jnp.asarray(pos, dtype=dtype)
+            rad, ids = jz.knn.knn.jit(pos, k=16, boxsize=box, cfg=_search_config())
+            rad, ids, pos = np.asarray(rad), np.asarray(ids), np.asarray(pos)
+            ref = cKDTree(pos, boxsize=box).query(pos, k=16)[0]
+            np.testing.assert_allclose(rad, ref, rtol=1e-4, atol=2e-7)
+            delta = abs(pos[ids] - pos[:, None])
+            if box:
+                delta = np.minimum(delta, box-delta)
+            np.testing.assert_allclose(np.linalg.norm(delta, axis=-1), rad, rtol=1e-4, atol=2e-7)
+            assert np.all(np.diff(rad, axis=-1) >= 0)
+            assert np.all(np.diff(np.sort(ids, axis=-1), axis=-1) > 0)
+
+
+def test_padded_tree_search():
+    pos = jax.random.uniform(jax.random.key(42), (512, 3))
+    part = pad_particles(Pos(pos=pos, num=len(pos), num_total=len(pos)), 128)
+    pz, th = jz.tree.zsort_and_tree.jit(part, _search_config().tree)
+    _, plain = jz.tree.zsort_and_tree.jit(pos, _search_config().tree)
+    for level in range(th.num_planes()):
+        n = int(th.num(level))
+        assert n == int(plain.num(level))
+        np.testing.assert_array_equal(th.bounds.get(level, n), plain.bounds.get(level, n))
+    # Search the padded particles using the padded tree, in sorted order.
+    rad, _ = jz.knn.knn.jit(pz, k=16, th=th, cfg=_search_config())
+    ref = cKDTree(np.asarray(pos)).query(np.asarray(pz.pos)[:len(pos)], k=16)[0]
+    np.testing.assert_allclose(np.asarray(rad)[:len(pos)], ref, rtol=1e-4, atol=2e-7)
+
+
+@pytest.mark.shrink_in_quick
+@pytest.mark.parametrize('mass_centered', [False, True])
+def test_knn_prebuilt_tree(mass_centered):
+    pos = jax.random.uniform(jax.random.key(74), (512, 3))
+    part = PosMass(pos=pos, mass=jnp.linspace(.5, 2., 512))
+    cfg_tree = TreeConfig(mass_centered=mass_centered, stop_coarsen=16)
+    partz, tree = jz.tree.zsort_and_tree.jit(part, cfg_tree)
+    actual = jz.knn.knn.jit(partz, k=8, th=tree)[0]
+    expected = jz.knn.knn.jit(partz, k=8, cfg=KNNConfig(tree=cfg_tree))[0]
+    np.testing.assert_array_equal(actual, expected)
