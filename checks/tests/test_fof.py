@@ -304,7 +304,7 @@ def test_wide_source_node_link(dtype):
         bounds = jnp.array([[0., 0., 0., .02, 0., 0.],
                             [.01, 0., 0., .01, 0., 0.]], dtype=dtype)
         parent_list = InteractionList(jnp.array([0, 1], dtype=jnp.int32),
-                                      jnp.zeros(32, dtype=jnp.int32))
+                                      jnp.zeros(512, dtype=jnp.int32))
         groups, interactions = _fof_node2node.jit(
             parent_list, jnp.array([0, 2], dtype=jnp.int32), bounds,
             jnp.arange(2, dtype=jnp.int32), rlink=.011)
