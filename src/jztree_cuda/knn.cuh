@@ -213,6 +213,7 @@ __global__ void KnnLeaf2LeafKernel(
     int* knn_id,                // output knn ids
     RminInfo<tvec>* rmin_info,  // Optional I/O, allows to skip nodes that are <= a given radius
     int koffset,                // point where we start filling the output
+    bool kth_only,              // write only the kth neighbour
     int ksize,                  // total k we want to fill in (possibly) multiple passes
     float boxsize               // if > 0, use for periodic wrapping
 ) {
@@ -285,9 +286,11 @@ __global__ void KnnLeaf2LeafKernel(
             #pragma unroll
             for(size_t dk = 0; dk < kmax; dk++) {
                 if(dk >= ksize-koffset) continue;
-                size_t iout = (size_t)ipartQ * (size_t)ksize + (size_t)koffset + dk;
-                knn_rad[iout] = sqrt(nearestK.r2s[dk]);
-                knn_id[iout] = nearestK.ids[dk];
+                if(kth_only && koffset + dk != ksize - 1) continue;
+                size_t iout = kth_only ? (size_t)ipartQ
+                    : (size_t)ipartQ * (size_t)ksize + (size_t)koffset + dk;
+                if(knn_rad) knn_rad[iout] = sqrt(nearestK.r2s[dk]);
+                if(knn_id) knn_id[iout] = nearestK.ids[dk];
             }
 
             if(use_rmin) {
@@ -324,10 +327,15 @@ std::string KnnLeaf2Leaf(
     int k,                      // Actual k, has to be <= kmax
     float boxsize,              // if > 0, use for periodic wrapping
     size_t size_leaves_query,
-    size_t size_part_query
+    size_t size_part_query,
+    size_t size_rad,
+    size_t size_id,
+    bool kth_only
 ) {
     int block_size = 32;
     int smem_size = block_size*sizeof(PosId<dim, tvec>);
+    if(size_rad == 0) knn_rad = nullptr;
+    if(size_id == 0) knn_id = nullptr;
     ConstInteractionList ilist = {ilist_spl, ilist_isrc, ilist_r2};
 
     constexpr int kmax = 32;
@@ -342,15 +350,15 @@ std::string KnnLeaf2Leaf(
         int knext = min(k-koffset, kmax);
         if(knext <= 8)
             KnnLeaf2LeafKernel<8,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, k, boxsize
+                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
             );
         else if(knext <= 16)
             KnnLeaf2LeafKernel<16,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, k, boxsize
+                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
             );
         else
             KnnLeaf2LeafKernel<kmax,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, k, boxsize
+                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
             );
     }
     

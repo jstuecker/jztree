@@ -41,6 +41,8 @@ functions = parse.get_functions_from_file(
 add_dim_dtype_templates(functions["KnnLeaf2Leaf"], "xT", knn_dim, knn_types)
 functions["KnnLeaf2Leaf"].par["size_leaves_query"].expression = "splQ.element_count() - 1"
 functions["KnnLeaf2Leaf"].par["size_part_query"].expression = "xQ.dimensions()[0]"
+functions["KnnLeaf2Leaf"].par["size_rad"].expression = "knn_rad->element_count()"
+functions["KnnLeaf2Leaf"].par["size_id"].expression = "knn_id->element_count()"
 
 add_dim_dtype_templates(functions["KnnNode2Node"], "nodes", knn_dim, knn_types)
 functions["KnnNode2Node"].template_par["dim"].expression = None

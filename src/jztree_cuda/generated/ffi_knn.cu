@@ -42,7 +42,10 @@ using KnnLeaf2LeafDispatchFn = std::string (*) (cudaStream_t stream,
     int k,
     float boxsize,
     size_t size_leaves_query,
-    size_t size_part_query
+    size_t size_part_query,
+    size_t size_rad,
+    size_t size_id,
+    bool kth_only
 );
 template<int dim, typename tvec>
 static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
@@ -59,7 +62,10 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
     int k,
     float boxsize,
     size_t size_leaves_query,
-    size_t size_part_query
+    size_t size_part_query,
+    size_t size_rad,
+    size_t size_id,
+    bool kth_only
 ) {
     return KnnLeaf2Leaf<dim, tvec> (stream,
         reinterpret_cast<const int*>(ilist_spl),
@@ -75,7 +81,10 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
         k,
         boxsize,
         size_leaves_query,
-        size_part_query
+        size_part_query,
+        size_rad,
+        size_id,
+        kth_only
     );
 }
 
@@ -93,10 +102,13 @@ ffi::Error KnnLeaf2LeafFFIHost(
     ffi::Result<ffi::AnyBuffer> knn_id,
     ffi::Result<ffi::AnyBuffer> rinfo_buf,
     int k,
-    float boxsize
+    float boxsize,
+    bool kth_only
 ) {
     size_t size_leaves_query = splQ.element_count() - 1;
     size_t size_part_query = xQ.dimensions()[0];
+    size_t size_rad = knn_rad->element_count();
+    size_t size_id = knn_id->element_count();
     int dim = xT.dimensions()[1];
     DT tvec = xT.element_type();
 
@@ -154,7 +166,10 @@ ffi::Error KnnLeaf2LeafFFIHost(
         k,
         boxsize,
         size_leaves_query,
-        size_part_query
+        size_part_query,
+        size_rad,
+        size_id,
+        kth_only
     );
     // Check if the function returned an error string
     if (!result.empty()) {
@@ -183,7 +198,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Ret<ffi::AnyBuffer>() // knn_id
         .Ret<ffi::AnyBuffer>() // rinfo_buf
         .Attr<int>("k")
-        .Attr<float>("boxsize"),
+        .Attr<float>("boxsize")
+        .Attr<bool>("kth_only"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );
 

@@ -77,6 +77,14 @@ jztree.knn
 -----------
 This module contains functions for doing k-nearest neighbour search.
 
+Use ``result="rad"`` for all neighbour radii, ``result="globalidx"`` for
+all neighbour indices, or ``result="rmax_imax"`` for only the kth neighbour's
+radius and global index (one value per query). ``"rmax"`` and ``"imax"``
+can also be requested separately. The default remains ``"rad_globalidx"``.
+Unrequested radius/index output buffers are omitted. The search still tracks
+candidate distances and indices internally; ``"drad"`` retains indices to
+recompute differentiable distances.
+
 .. automodule:: jztree.knn
    :members: knn
 

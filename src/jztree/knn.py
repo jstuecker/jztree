@@ -27,8 +27,9 @@ jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA
 #                                             FFI Calls                                            #
 # ------------------------------------------------------------------------------------------------ #
 
-@jitable(static_argnames=('k', 'boxsize'))
-def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, boxsize=0.):
+@jitable(static_argnames=('k', 'boxsize', 'return_rad', 'return_idx', 'kth_only'))
+def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, boxsize=0.,
+                   return_rad=True, return_idx=True, kth_only=False):
     """Finds the k nearest neighbors of xfind in the z-sorted positions xzsort
     """
     if xQ is None: xQ = xT
@@ -47,19 +48,21 @@ def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, b
     dtype = xT.dtype
 
     if k > 32:
-        tmp_buf = jax.ShapeDtypeStruct((xQ.shape[0], dtype.itemsize + 4), jnp.uint8)
+        # RminInfo contains a distance and int, padded to the distance alignment.
+        tmp_buf = jax.ShapeDtypeStruct((xQ.shape[0], 2 * dtype.itemsize), jnp.uint8)
     else:
         tmp_buf = jax.ShapeDtypeStruct((), jnp.uint4)
 
+    shape = (xQ.shape[0],) if kth_only else (xQ.shape[0], k)
     outputs = (
-        jax.ShapeDtypeStruct((xQ.shape[0], k), xT.dtype),
-        jax.ShapeDtypeStruct((xQ.shape[0], k), jnp.int32),
+        jax.ShapeDtypeStruct(shape if return_rad else (0,), xT.dtype),
+        jax.ShapeDtypeStruct(shape if return_idx else (0,), jnp.int32),
         tmp_buf
     )
 
     rnn, inn = jax.ffi.ffi_call("KnnLeaf2Leaf", outputs)(
         ilist_ispl, ilist_isrc, ilist.rad2, splT, xT, splQ, xQ,
-        boxsize=np.float32(boxsize), k=np.int32(k)
+        boxsize=np.float32(boxsize), k=np.int32(k), kth_only=kth_only
     )[0:2]
     return rnn, inn
 
@@ -233,7 +236,11 @@ def knn(
             (origin rank and index :class:`jztree.data.RankIdx`), "globalidx" 
             (linear global index), "part" (mapped source particles), 
             "reduce" (see :paramref:`reduce_func`) or the name of any attribute
-            on the particle data structure.
+            on the particle data structure. Alternatively, "rmax", "imax", or
+            "rmax_imax" return only the kth neighbour radius and/or global index,
+            with shape (N,). These cannot be mixed with full neighbour results.
+            Unrequested radius/index output buffers are not allocated; candidate
+            distances and indices are still tracked internally.
         reduce_func: Will be called with the neighbour list in z-order to get a summary
             statistic per query particle. Useful to avoid communicating the neighbour
             list to origin tasks in distributed setups. Requires "reduce" inside of 
@@ -252,9 +259,20 @@ def knn(
         periodic distances use the minimum image. Ordinary ``"rad"``
         results and discrete neighbour indices are not differentiable outputs.
     """
+    if k < 1:
+        raise ValueError("k must be positive")
     if cfg is None:
         cfg = KNNConfig()
     assert output_order in ("z", "input")
+
+    if not isinstance(result, str):
+        raise NotImplementedError("result must be a string")
+    res_keys = result.split("_")
+    kth_only = any(key in ("rmax", "imax") for key in res_keys)
+    if kth_only and any(key not in ("rmax", "imax") for key in res_keys):
+        raise ValueError("rmax/imax cannot be combined with full neighbour results")
+    return_rad = any(key in ("rad", "rmax", "reduce") for key in res_keys)
+    return_idx = any(key not in ("rad", "rmax") for key in res_keys)
 
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
@@ -314,17 +332,14 @@ def knn(
     # Neighbour selection is discrete; drad differentiates the selected distances below.
     rnnz, innz = _knn_leaf2leaf(
         ilist, spl, jax.lax.stop_gradient(get_pos(partz_req)),
-        k=k, boxsize=boxsize, splQ=spl_q, xQ=jax.lax.stop_gradient(get_pos(partz_q))
+        k=k, boxsize=boxsize, splQ=spl_q, xQ=jax.lax.stop_gradient(get_pos(partz_q)),
+        return_rad=return_rad, return_idx=return_idx, kth_only=kth_only
     )
     
     # Infer requested result data
-    if type(result) != str:
-        raise NotImplementedError("result must be a string")
-    
     res = []
-    res_keys = result.split("_")
     for key in res_keys:
-        if key == "rad":
+        if key in ("rad", "rmax"):
             res.append(rnnz)
         elif key == "drad": # Same as rad, but differentiable
             x, xq = get_pos(partz_req), get_pos(partz_q)
@@ -335,7 +350,7 @@ def knn(
             res.append(jnp.linalg.norm(dx, axis=-1))
         elif key == "rankidx":
             res.append(jax.tree.map(lambda x: x[innz], origin_req))
-        elif key == "globalidx":
+        elif key in ("globalidx", "imax"):
             if get_num_total(part, default_to_length=not in_smap) >= 2**31:
                 raise ValueError("I have > 2**31 particles, globalidx will overflow. Use rankidx instead!")
             if in_smap:

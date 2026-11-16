@@ -254,3 +254,23 @@ def test_knn_drad(boxsize):
     ))(jnp.asarray(pos), query)
     np.testing.assert_allclose(actual_source, source_grad, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(actual_query, query_grad, rtol=2e-6, atol=2e-7)
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize("k", [1, 16, 33, 65])
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@jax.experimental.enable_x64()
+def test_knn_output_selection(k, dtype):
+    # Duplicates also exercise equal-distance continuation across the 32-neighbour passes.
+    pos = get_pos(N=128, duplicate=True, dtype=dtype)
+    query = get_pos(N=32, seed=3, dtype=dtype)
+    kwargs = dict(k=k, boxsize=1., part_query=query)
+    rad, idx = jz.knn.knn.jit(pos, **kwargs)
+    reference = cKDTree(np.asarray(pos), boxsize=1.).query(np.asarray(query), k=k)[0]
+    np.testing.assert_allclose(rad, np.asarray(reference).reshape(len(query), k), rtol=1e-5)
+    np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="rad", **kwargs), rad)
+    np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="globalidx", **kwargs), idx)
+    rmax, imax = jz.knn.knn.jit(pos, result="rmax_imax", **kwargs)
+    np.testing.assert_array_equal(rmax, rad[:, -1])
+    np.testing.assert_array_equal(imax, idx[:, -1])
+    np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="rmax", **kwargs), rmax)
+    np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="imax", **kwargs), imax)
