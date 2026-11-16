@@ -297,7 +297,7 @@ def determine_znode_boundaries(posz: jax.Array, block_size: int = 64, nleaves: j
 
     return lvl, lbound, rbound
 
-@jitable()
+@jitable(static_argnames=("block_size", "result", "upper_extent"))
 def get_node_geometry(posz: jax.Array, lbound: jax.Array, rbound: jax.Array, 
                       num: jax.Array | None = None, block_size: int = 64, 
                       result: str = "lvl_cent_ext", upper_extent: bool = False

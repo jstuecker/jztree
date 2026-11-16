@@ -255,7 +255,6 @@ def test_cuda_bounds_ragged_ranges(dtype, dim, leaf):
         np.testing.assert_array_equal(actual_hi, expected_hi)
 
 
-_reference_geometry = jax.jit(get_node_geometry, static_argnames=("result",))
 _geom_cent = jax.jit(lambda tree: tree.geom_cent)
 
 
@@ -287,7 +286,7 @@ def test_geom_cent(dtype, dim):
             partz, tree = jz.tree.zsort_and_tree.jit(part, TreeConfig(stop_coarsen=16))
             # Reference uses particle endpoints; the property uses reduced node minima.
             splits = tree.ispl_n2n.get(0)[tree.ispl_n2l.data]
-            levels, centers = _reference_geometry(
+            levels, centers = get_node_geometry.jit(
                 partz.pos, splits[:-1], splits[1:], num=tree.ispl_n2l.nfilled()-1,
                 result="lvl_cent")
             remove = tree.ispl_n2l.ispl[1:-1]-1
