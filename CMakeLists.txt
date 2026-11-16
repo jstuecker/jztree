@@ -95,14 +95,23 @@ endforeach()
 # Now let Cmake detect CUDA
 # find_package(CUDAToolkit CONFIG REQUIRED)
 
-if(DEFINED ENV{CUDAARCHS})
-  set(CMAKE_CUDA_ARCHITECTURES $ENV{CUDAARCHS})
-  message(STATUS "User provided CUDAARCHS env: '$ENV{CUDAARCHS}'")
-  message(STATUS "CMAKE_CUDA_ARCHITECTURES: '${CMAKE_CUDA_ARCHITECTURES}'")
-else()
-  message(STATUS "Using all CUDA artchitecture")
-  set(CMAKE_CUDA_ARCHITECTURES all)
+# Respect explicit CMake/cache settings, then CUDAARCHS, before choosing a default.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  if(NOT "$ENV{CUDAARCHS}" STREQUAL "")
+    set(CMAKE_CUDA_ARCHITECTURES "$ENV{CUDAARCHS}")
+  else()
+    execute_process(COMMAND nvidia-smi -L RESULT_VARIABLE _gpu_result
+      OUTPUT_VARIABLE _gpu_list ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(_gpu_result EQUAL 0 AND NOT _gpu_list STREQUAL "")
+      set(CMAKE_CUDA_ARCHITECTURES native)
+    else()
+      message(FATAL_ERROR
+        "No GPU detected. Set CUDAARCHS to the target architecture, e.g. CUDAARCHS=80 "
+        "for A100, or set -DCMAKE_CUDA_ARCHITECTURES explicitly.")
+    endif()
+  endif()
 endif()
+message(STATUS "CMAKE_CUDA_ARCHITECTURES: '${CMAKE_CUDA_ARCHITECTURES}'")
 
 project(${SKBUILD_PROJECT_NAME} LANGUAGES CXX CUDA)
 

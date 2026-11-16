@@ -144,3 +144,11 @@ E0406 01:02:01.239070 1581469 cuda_executor.cc:1743] Could not get kernel mode d
 ```
 don't worry, it's a new *feature* in jax and can be savely ignored or silenced by defining the environment variable 
 `TF_CPP_MIN_LOG_LEVEL=3`.
+
+### CUDA architecture selection
+
+Source builds default to the visible GPU's native architecture. On a login node
+without a visible GPU, specify the target explicitly, for example
+`CUDAARCHS=80` for A100. An explicit `CMAKE_CUDA_ARCHITECTURES` setting takes
+precedence over `CUDAARCHS`; both take precedence over automatic detection.
+Use an explicit architecture list when building for several GPU models.
