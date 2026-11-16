@@ -1,47 +1,47 @@
 from dataclasses import field
-from jztree.config_utils import config_dataclass
+from jztree.config_utils import config_dataclass, static_field
 
-@config_dataclass(data_fields=(), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class LoggingConfig():
     """Config dataclass controlling logging."""
-    level : int = 1
-    show_loc : bool = True
+    level : int = static_field(default=1)
+    show_loc : bool = static_field(default=True)
 
-@config_dataclass(data_fields=('regularize_percentile', 'max_volume_fac'), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class RegularizationConfig():
     """Config controlling regularization."""
     regularize_percentile: float = 90.
     max_volume_fac: float = 20.
 
-@config_dataclass(data_fields=('regularization',), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class TreeConfig():
     """Config dataclass controlling tree structure and allocation."""
     # structure:
-    max_leaf_size: int = 32
-    coarse_fac: float = 6.0
-    stop_coarsen: int = 1024
+    max_leaf_size: int = static_field(default=32)
+    coarse_fac: float = static_field(default=6.0)
+    stop_coarsen: int = static_field(default=1024)
     regularization: RegularizationConfig | None = None
 
     # memory usage:
-    alloc_fac_nodes: float = 1.0
+    alloc_fac_nodes: float = static_field(default=1.0)
 
     # distributed sort:
-    nsamp: int = 1024
+    nsamp: int = static_field(default=1024)
 
     # other:
-    mass_centered: bool = False
+    mass_centered: bool = static_field(default=False)
 
 
-@config_dataclass(data_fields=(), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class FofCatalogueConfig():
     """Config dataclass controlling aspects of friends-of-friends catalogues"""
-    npart_min: int = 20
+    npart_min: int = static_field(default=20)
 
-@config_dataclass(data_fields=('tree', 'catalogue'), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class FofConfig:
     """Main nested config for friends-of-friends"""
-    alloc_fac_ilist: float = 32.
-    alloc_fac_distr_links: float = 0.01
+    alloc_fac_ilist: float = static_field(default=32.)
+    alloc_fac_distr_links: float = static_field(default=0.01)
 
     tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,
@@ -52,10 +52,10 @@ class FofConfig:
     ))
     catalogue: FofCatalogueConfig = field(default_factory=FofCatalogueConfig)
 
-@config_dataclass(data_fields=('tree',), unsafe_hash=True, slots=True)
+@config_dataclass(slots=True)
 class KNNConfig:
     """Main nested config for k nearest neighbour search"""
-    alloc_fac_ilist: float = 256.
+    alloc_fac_ilist: float = static_field(default=256.)
 
     tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,

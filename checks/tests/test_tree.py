@@ -328,3 +328,9 @@ def test_config_representation_and_dynamic_thresholds():
     assert len(traces) == 1
     leaves, structure = jax.tree.flatten(cfg)
     assert repr(jax.tree.unflatten(structure, leaves)) == repr(cfg)
+
+    # Structural field changes retrace, without hashing the containing configs.
+    structural = replace(changed, tree=replace(changed.tree, max_leaf_size=24))
+    assert thresholds(structural) == 30
+    assert len(traces) == 2
+    assert KNNConfig.__hash__ is None

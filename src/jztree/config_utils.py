@@ -1,5 +1,5 @@
 """Config dataclasses with explicit dynamic fields and readable output."""
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 import inspect
 import json
 import sys
@@ -107,24 +107,29 @@ def _mimebundle(config, include=None, exclude=None):
         return {'text/plain': repr(config)}
 
 
-@dataclass_transform()
-def config_dataclass(*, data_fields=(), **kwargs):
-    """Register explicitly dynamic fields; all remaining fields are static metadata.
+def static_field(**kwargs):
+    """Declare static config metadata, preserving any other field metadata."""
+    metadata = dict(kwargs.pop('metadata', None) or {})
+    metadata['static'] = True
+    return field(metadata=metadata, **kwargs)
 
-    Subclasses must also use this decorator and list their dynamic fields.
-    Rich is optional; ordinary repr always returns plain text.
+
+@dataclass_transform(field_specifiers=(field, static_field))
+def config_dataclass(cls=None, **kwargs):
+    """Create a config pytree: ordinary fields are dynamic, static_field is metadata.
+
+    Nested configs are ordinary children, with their own field-level settings.
+    Subclasses must also use this decorator. Rich is optional; repr is plain text.
     """
     def decorate(cls):
         cls = dataclass(**kwargs)(cls)
-        names = {f.name for f in fields(cls)}
-        if set(data_fields) - names:
-            raise ValueError(f'Unknown dynamic fields: {set(data_fields) - names}')
         jax.tree_util.register_dataclass(
-            cls, data_fields=list(data_fields),
-            meta_fields=[f.name for f in fields(cls) if f.name not in data_fields])
+            cls,
+            data_fields=[f.name for f in fields(cls) if not f.metadata.get('static', False)],
+            meta_fields=[f.name for f in fields(cls) if f.metadata.get('static', False)])
         cls.__repr__ = _config_repr
         cls.print = _print
         cls.__rich_console__ = _rich_console
         cls._repr_mimebundle_ = _mimebundle
         return cls
-    return decorate
+    return decorate(cls) if cls is not None else decorate

@@ -104,3 +104,14 @@ Particle and catalogue helpers
 .. autofunction:: sort_catalogue
 .. autofunction:: get_pos
 .. autofunction:: get_num
+
+Config field declarations
+-------------------------
+
+Use ``@config_dataclass`` (or ``@config_dataclass(slots=True)``) from
+``jztree.config_utils`` for config classes and their subclasses. Ordinary fields,
+including nested configs, are pytree children. Mark structural values with
+``static_field(default=...)``; these are JAX metadata and must be hashable.
+The config objects themselves need neither hashing nor ``static_argnames``.
+This follows DISCO-DJ's field-level convention without importing its full
+configuration framework. String selectors should be declared as static fields.
