@@ -1,5 +1,6 @@
 # Known issues
 
+(jax-environment-workarounds)=
 ## JAX environment workarounds
 
 If distributed jobs hang during communication or report CUDA graph / ragged

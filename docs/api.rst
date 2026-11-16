@@ -4,6 +4,30 @@ API Reference
 The API of jz-tree. Only functions that may be relevant for interfacing and calling the code
 are listed. For developers we recommend to directly consider the source code.
 
+JAX transformations and convenience methods
+-------------------------------------------
+
+Use ``function.jit(...)`` where provided to compile with the documented static
+arguments. ``function.smap(mesh, jit=True)(...)`` runs a distributed calculation
+using the expanding particle layout described in the :doc:`multi_gpu_guide`.
+These helpers keep the ordinary Python function available for composition.
+Static configurations, ``k``, ``boxsize`` and FoF linking lengths must be known
+while tracing; changing them may require recompilation.
+
+Autodiff support depends on the operation. ``zsort`` provides a reverse-mode
+rule that maps gradients back through the selected permutation; sorting decisions
+and neighbour/group membership are discrete. For non-periodic kNN, use
+``result="drad"`` to recompute differentiable distances for the selected neighbours.
+The ordinary ``"rad"`` output comes from the CUDA search and is not the
+differentiable-distance path. The current ``"drad"`` calculation does not apply
+periodic wrapping, and zero distances can have undefined norm gradients.
+FoF labels and tree topology are not differentiable. Do not assume that a
+reverse-mode rule also supports forward-mode ``jax.jvp``.
+
+Removing padding can produce data-dependent shapes. Helpers such as
+``squeeze_catalogue`` need an explicit static output size when used under JIT;
+otherwise use them outside compiled calculations.
+
 jztree.config
 -------------
 This module contains config dataclasses that bundle arguments that modify low-level details
@@ -26,7 +50,6 @@ multi-GPU setups, to keep track of particle counts.
       LevelInfo, PackedArray
    :member-order: bysource
 
-.. Some helper functions:
 .. currentmodule:: jztree.data
 .. autofunction:: expand_particles
 .. autofunction:: flatten_particles
@@ -58,3 +81,19 @@ bringing particles into group order and for calculating a group catalogue.
 .. automodule:: jztree.fof
    :members: fof_labels, distr_fof_labels, fof_and_catalogue, fof_is_superset
    :member-order: bysource
+
+JAX helpers
+-----------
+
+.. automodule:: jztree.jax_ext
+   :members: jitable, shard_map_constructor, expanding_shard_map, tree_map_by_len
+   :member-order: bysource
+
+Particle and catalogue helpers
+------------------------------
+
+.. currentmodule:: jztree.data
+.. autofunction:: squeeze_particles
+.. autofunction:: sort_catalogue
+.. autofunction:: get_pos
+.. autofunction:: get_num

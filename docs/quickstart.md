@@ -337,3 +337,15 @@ print(rnn.shape, inn.shape)
 
     (50000, 2000) (50000, 2000)
 
+
+## JIT, distributed execution, and differentiation
+
+Many entry points provide `.jit(...)` and `.smap(mesh, jit=True)(...)` helpers.
+For example, `jztree.knn.knn.jit(pos, k=8)` compiles a neighbour search with
+`k` treated as static. Use the ordinary function inside a larger JAX calculation.
+See the [API reference](api.rst) for transformation limits and available helpers,
+and the [multi-GPU guide](multi_gpu_guide.md) for distributed particle layouts.
+
+For gradients of non-periodic neighbour distances, request `result="drad"`.
+This differentiates distances with the selected neighbours held fixed, not the
+neighbour-selection decisions. FoF labels and tree topology are discrete.
