@@ -220,3 +220,37 @@ def test_knn_prebuilt_tree(mass_centered):
     actual = jz.knn.knn.jit(partz, k=8, th=tree)[0]
     expected = jz.knn.knn.jit(partz, k=8, cfg=KNNConfig(tree=cfg_tree))[0]
     np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("boxsize", [None, 0., 2.])
+def test_knn_drad(boxsize):
+    # Query across each periodic face, away from ties and zero distances.
+    pos = np.random.default_rng(51).uniform(.4, 1.6, (512, 3)).astype(np.float32)
+    pos[:3] = [[1.95, .2, .2], [.2, 1.95, .2], [.2, .2, 1.95]]
+    query = np.random.default_rng(52).uniform(.1, 1.9, (512, 3)).astype(np.float32)
+    query[:3] = [[.05, .2, .2], [.2, .05, .2], [.2, .2, .05]]
+    query = jnp.asarray(query)
+    ref_rad, ref_ids = cKDTree(pos, boxsize=boxsize).query(np.asarray(query), k=1)
+    delta = np.asarray(query) - pos[ref_ids]
+    if boxsize:
+        delta -= boxsize * np.floor(delta / boxsize + .5)
+    query_grad = delta / ref_rad[:, None]
+    source_grad = np.zeros_like(pos)
+    np.add.at(source_grad, ref_ids, -query_grad)
+
+    def distances(source, target):
+        return jz.knn.knn(
+            source, k=1, boxsize=boxsize, part_query=target,
+            result="drad", cfg=_search_config())
+
+    rad = jz.knn.knn.jit(
+        jnp.asarray(pos), k=1, boxsize=boxsize, part_query=query,
+        result="rad", cfg=_search_config())
+    drad = jax.jit(distances)(jnp.asarray(pos), query)
+    np.testing.assert_allclose(drad, rad, rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(np.asarray(drad)[:, 0], ref_rad, rtol=2e-6, atol=2e-7)
+    actual_source, actual_query = jax.jit(jax.grad(
+        lambda source, target: distances(source, target).sum(), argnums=(0, 1)
+    ))(jnp.asarray(pos), query)
+    np.testing.assert_allclose(actual_source, source_grad, rtol=2e-6, atol=2e-7)
+    np.testing.assert_allclose(actual_query, query_grad, rtol=2e-6, atol=2e-7)

@@ -346,6 +346,6 @@ For example, `jztree.knn.knn.jit(pos, k=8)` compiles a neighbour search with
 See the [API reference](api.rst) for transformation limits and available helpers,
 and the [multi-GPU guide](multi_gpu_guide.md) for distributed particle layouts.
 
-For gradients of non-periodic neighbour distances, request `result="drad"`.
+For gradients of neighbour distances, request `result="drad"`.
 This differentiates distances with the selected neighbours held fixed, not the
 neighbour-selection decisions. FoF labels and tree topology are discrete.

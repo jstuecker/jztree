@@ -16,11 +16,11 @@ while tracing; changing them may require recompilation.
 
 Autodiff support depends on the operation. ``zsort`` provides a reverse-mode
 rule that maps gradients back through the selected permutation; sorting decisions
-and neighbour/group membership are discrete. For non-periodic kNN, use
+and neighbour/group membership are discrete. For kNN, use
 ``result="drad"`` to recompute differentiable distances for the selected neighbours.
 The ordinary ``"rad"`` output comes from the CUDA search and is not the
-differentiable-distance path. The current ``"drad"`` calculation does not apply
-periodic wrapping, and zero distances can have undefined norm gradients.
+differentiable-distance path. Periodic distances use the minimum image; gradients
+are undefined at image boundaries and can be undefined at zero distance.
 FoF labels and tree topology are not differentiable. Do not assume that a
 reverse-mode rule also supports forward-mode ``jax.jvp``.
 

@@ -251,9 +251,9 @@ def knn(
     Notes:
         Use ``knn.jit(...)`` or ``knn.smap(mesh, jit=True)(...)``. ``k``,
         ``boxsize``, ``result``, ``reduce_func``, ``output_order`` and ``cfg``
-        are static. ``result="drad"`` recomputes non-periodic distances in JAX
+        are static. ``result="drad"`` recomputes distances in JAX
         for reverse-mode differentiation with neighbour selection held fixed;
-        it currently does not apply periodic wrapping. Ordinary ``"rad"``
+        periodic distances use the minimum image. Ordinary ``"rad"``
         results and discrete neighbour indices are not differentiable outputs.
     """
     if cfg is None:
@@ -315,9 +315,10 @@ def knn(
 
     spl_q = th.splits_leaf_to_part(ptype = 0 if part_query is None else 1)
 
-    # Evaluate knn
+    # Neighbour selection is discrete; drad differentiates the selected distances below.
     rnnz, innz = _knn_leaf2leaf(
-        ilist, spl, get_pos(partz_req), k=k, boxsize=boxsize, splQ=spl_q, xQ=get_pos(partz_q)
+        ilist, spl, jax.lax.stop_gradient(get_pos(partz_req)),
+        k=k, boxsize=boxsize, splQ=spl_q, xQ=jax.lax.stop_gradient(get_pos(partz_q))
     )
     
     # Infer requested result data
@@ -329,9 +330,13 @@ def knn(
     for key in res_keys:
         if key == "rad":
             res.append(rnnz)
-        elif key == "drad": # Same as rad, but result will be differentible
+        elif key == "drad": # Same as rad, but differentiable
             x, xq = get_pos(partz_req), get_pos(partz_q)
-            res.append(jnp.linalg.norm(xq[:,None] - x[innz], axis=-1))
+            dx = xq[:, None] - x[innz]
+            if boxsize is not None and boxsize > 0:
+                dx = jnp.where(dx < -0.5 * boxsize, dx + boxsize, dx)
+                dx = jnp.where(dx >= 0.5 * boxsize, dx - boxsize, dx)
+            res.append(jnp.linalg.norm(dx, axis=-1))
         elif key == "rankidx":
             res.append(jax.tree.map(lambda x: x[innz], origin_req))
         elif key == "globalidx":
