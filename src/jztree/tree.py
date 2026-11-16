@@ -108,6 +108,13 @@ def zsort(pos: jax.Array | Pos) -> Tuple[jax.Array | Pos, jax.Array]:
             as the .pos atribute will be sorted.
     Returns:
         (posz, idz) -- Sorted positions and ids so that posz = pos[idz]
+
+    Notes:
+        ``zsort.jit(...)`` compiles the local sort. A custom reverse-mode rule
+        maps gradients through the chosen permutation back to input order;
+        the permutation itself is discrete. Forward-mode JVP is not supported
+        through this custom VJP. Use ``distr_zsort.smap(mesh, jit=True)`` for
+        distributed sorting.
     """
     assert get_pos(pos).ndim == 2, "positions must have shape (N,3)"
 
@@ -378,7 +385,7 @@ def distr_boundary_extend(posz, npart=None, block_size: int = 64):
 
 def zsort_and_tree(
         part: Pos,
-        cfg_tree: TreeConfig = TreeConfig(),
+        cfg_tree: TreeConfig | None = None,
         data: Any | None = None,
         ptype: jax.Array | None = None,
         num_types: int | None = None,
@@ -400,6 +407,8 @@ def zsort_and_tree(
         num_types: number of particle types
         shrink: if False, always return 3 three outputs
     """
+    if cfg_tree is None:
+        cfg_tree = TreeConfig()
     # A one-device shard map needs neither redistribution nor domain adjustment.
     in_smap = in_shard_map_context() and get_rank_info()[1] > 1
 
@@ -439,7 +448,7 @@ zsort_and_tree.smap = shard_map_constructor(
 
 def zsort_and_tree_multi_type(
         part: Tuple[Pos, ...],
-        cfg_tree: TreeConfig = TreeConfig(),
+        cfg_tree: TreeConfig | None = None,
         data: Any | None = None
     ) -> Tuple[Tuple[Pos, ...], TreeHierarchy]:
     """Builds a tree with multiple particle types
@@ -455,6 +464,8 @@ def zsort_and_tree_multi_type(
         (partz, th) -- sorted particles and tree hierarchy. If :paramref:`data` is provided 
         additionally returns the sorted data.
     """
+    if cfg_tree is None:
+        cfg_tree = TreeConfig()
     num_types = len(part)
     size_of_type = tuple(len(get_pos(p)) for p in part)
     num_of_type = jnp.array(tuple(get_num(p) for p in part), dtype=jnp.int32)

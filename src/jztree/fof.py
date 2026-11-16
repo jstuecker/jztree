@@ -1,3 +1,4 @@
+from typing import Literal
 import numpy as np
 from typing import Tuple
 from dataclasses import replace
@@ -698,7 +699,7 @@ def _distr_cross_task_group_info(group_counts: jax.Array, npart: int, npart_min:
 def _fof_catalogue_from_groups(
         part: ParticleData, # Particles must be in Group order! (See fof_order/distr_fof_order)
         group_counts: jax.Array,
-        cfg_cata: FofCatalogueConfig = FofCatalogueConfig(),
+        cfg_cata: FofCatalogueConfig | None = None,
         boxsize: float = 0.,
         size_cata: int | None = None
     ) -> FofCatalogue:
@@ -708,6 +709,8 @@ def _fof_catalogue_from_groups(
     You may define your on data class that skips attributes that you are not interested in.
     Consider the "ParticleData" class to understand relevant attributes.
     """
+    if cfg_cata is None:
+        cfg_cata = FofCatalogueConfig()
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
@@ -828,8 +831,8 @@ _fof_catalogue_from_groups.smap = shard_map_constructor(_fof_catalogue_from_grou
 # ------------------------------------------------------------------------------------------------ #
 
 def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0., 
-               cfg: FofConfig = FofConfig(), th: TreeHierarchy | None = None,
-               output_order: str = "z") -> Tuple[jax.Array | Pos, jax.Array]:
+               cfg: FofConfig | None = None, th: TreeHierarchy | None = None,
+               output_order: Literal["input", "z"] = "z") -> Tuple[jax.Array | Pos, jax.Array]:
     """Calculates the friends-of-friends group relation ship for single-GPU cases
 
     For multi-GPU, please use :func:`distr_fof_labels`
@@ -848,6 +851,8 @@ def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0.,
         (part, igroup) -- (possibly) reordered particles and group labels -- igroup points 
         to the first particle in z-order that belongs to the same group.
     """
+    if cfg is None:
+        cfg = FofConfig()
     assert not in_shard_map_context(), "Please use distr_fof_labels for multi-GPU"
     
     if th is None:
@@ -872,7 +877,7 @@ def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0.,
 fof_labels.jit = jax.jit(fof_labels, static_argnames=["rlink", "boxsize", "cfg", "output_order"])
 
 def distr_fof_labels(
-        part: Pos, rlink: float, boxsize: float = 0., cfg: FofConfig = FofConfig(), 
+        part: Pos, rlink: float, boxsize: float = 0., cfg: FofConfig | None = None,
         th: TreeHierarchy | None = None, linearize_labels: bool = False
     ) -> Tuple[Pos, Label]:
     """Calculates the friends-of-friends group relation ship for multi-GPU cases.
@@ -894,6 +899,8 @@ def distr_fof_labels(
         (partz, label) -- z-ordered particles and group labels -- label points to the rank
         and index of the first particle in z-order that belongs to the same group.
     """
+    if cfg is None:
+        cfg = FofConfig()
     rank, ndev, axis_name = get_rank_info()
 
     if th is None:
@@ -927,7 +934,7 @@ def fof_and_catalogue(
         part: ParticleData,
         rlink: float,
         boxsize: float=0.,
-        cfg: FofConfig = FofConfig(),
+        cfg: FofConfig | None = None,
         th: TreeHierarchy | None = None
     ) -> Tuple[ParticleData, FofCatalogue]:
     """Puts particles in FoF-order and calculates the FoF-catalogue
@@ -951,6 +958,8 @@ def fof_and_catalogue(
         forms a continous segment in the particle array, but the last group on each
         rank may continue on the next rank.
     """
+    if cfg is None:
+        cfg = FofConfig()
     if not in_shard_map_context():
         partz, igroup = fof_labels(part, rlink=rlink, th=th, boxsize=boxsize, cfg=cfg)
         partf, counts = _fof_order(igroup, partz)

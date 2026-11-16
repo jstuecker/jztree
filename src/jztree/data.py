@@ -1,3 +1,4 @@
+from typing import Literal
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import List
@@ -657,7 +658,7 @@ class FofCatalogue:
 def squeeze_catalogue(
         cata: FofCatalogue,
         size_out: int | None = None,
-        offset_mode: str = "rank",
+        offset_mode: Literal["rank", "global"] = "rank",
         nparts: jax.Array | None = None
     ) -> FofCatalogue:
     """Squeezes multi-GPU FoF catalogue that was returned from a shard_map (Ndev,size_group)
@@ -666,7 +667,7 @@ def squeeze_catalogue(
     Args:
         cata: FoF catalogue
         size_out: Can be provided to allow **jit** compatibility
-        offset_mode: Can be "rank" or "flat". Before squeezing offsets indicate locations in the
+        offset_mode: Can be "rank" or "global". Before squeezing offsets indicate locations in the
             particle array of the same device. Since squeezing looses the device info, we need
             to indicate either the rank or we need to convert offsets to global offsets
             that index a squeezed particle array (converts to int64).

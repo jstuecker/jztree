@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 # ------------------------------------------------------------------------------------------------ #
 #              This module contains extensions or variations of jax's build in methods             #
 # ------------------------------------------------------------------------------------------------ #
 
 import inspect
 import numpy as np
-from typing import Tuple, TypeAlias, Any
+from typing import Tuple, TypeAlias, Any, Callable, Literal, ParamSpec, Protocol, TypeVar, overload
 from functools import wraps
 import jax
 import jax.numpy as jnp
@@ -246,7 +248,7 @@ def pcast_like(x, like):
 #                                       Expanding Shard Map                                        #
 # ------------------------------------------------------------------------------------------------ #
 
-def expanding_shard_map(f, *, out_specs=None, in_specs=None, mesh=None, 
+def expanding_shard_map(f, *, out_specs=None, in_specs=None, mesh=None,
                        axis_names=None, check_vma=True, input_tiled=False, output_tiled=False,
                        jit=False):
     """Like jax.shard_map, but allows to choose whether inputs/outputs well be tiled or not
@@ -321,8 +323,6 @@ def _flatten_kwargs(f, *args, **kwargs):
 
     # Reject unsupported signatures
     for p in sig.parameters.values():
-        if p.kind is inspect.Parameter.KEYWORD_ONLY:
-            raise TypeError(f"{f.__name__} has keyword-only parameter '{p.name}', cannot flatten.")
         if p.kind is inspect.Parameter.VAR_KEYWORD:
             raise TypeError(f"{f.__name__} has **kwargs parameter '{p.name}', cannot flatten.")
 
@@ -339,25 +339,36 @@ def _flatten_kwargs(f, *args, **kwargs):
     fixed = [bound.arguments[p.name] for p in pos_params]
     rest = list(bound.arguments.get(var_pos.name, ())) if var_pos else []
 
-    return fixed + rest
+    keyword_only = [bound.arguments[p.name] for p in params
+                    if p.kind is inspect.Parameter.KEYWORD_ONLY]
+    return fixed + rest + keyword_only
 
 def shard_map_constructor(f, out_specs=None, in_specs=None, default_mesh=None,
                      axis_names=None, check_vma=True, input_tiled=False,
                      output_tiled=False, **jit_kwargs):
     # cache functions, to avoid recompiled if invoking with the same mesh twice
     cache = {}
+    signature = inspect.signature(f)
+    keyword_names = [p.name for p in signature.parameters.values()
+                     if p.kind is inspect.Parameter.KEYWORD_ONLY]
+
+    def positional_call(*values):
+        if not keyword_names:
+            return f(*values)
+        n = len(values) - len(keyword_names)
+        return f(*values[:n], **dict(zip(keyword_names, values[n:])))
 
     def fconstr(mesh=None, jit=False):
         mesh = mesh or default_mesh
         assert mesh is not None, "Please specify a mesh"
 
-        key = (tuple(mesh.axis_names), tuple(mesh.axis_types), mesh.devices.shape, jit)
+        key = (mesh, jit)
 
         if key in cache:
             return cache[key]
 
         fsm = expanding_shard_map(
-            f, out_specs=out_specs, in_specs=in_specs, mesh=mesh, axis_names=axis_names,
+            positional_call, out_specs=out_specs, in_specs=in_specs, mesh=mesh, axis_names=axis_names,
             check_vma=check_vma, input_tiled=input_tiled, output_tiled=output_tiled
         )
 
@@ -374,3 +385,76 @@ def shard_map_constructor(f, out_specs=None, in_specs=None, default_mesh=None,
 
         return fkw
     return fconstr
+
+
+_Args = ParamSpec("_Args")
+_Result = TypeVar("_Result", covariant=True)
+
+
+class _Jitted(Protocol[_Args, _Result]):
+    def __call__(self, *args: _Args.args, **kwargs: _Args.kwargs) -> _Result: ...
+    def lower(self, *args: _Args.args, **kwargs: _Args.kwargs) -> jax.stages.Lowered: ...
+    def trace(self, *args: _Args.args, **kwargs: _Args.kwargs) -> jax.stages.Traced: ...
+
+
+class _Jitable(Protocol[_Args, _Result]):
+    __name__: str
+    __doc__: str | None
+
+    def __call__(self, *args: _Args.args, **kwargs: _Args.kwargs) -> _Result: ...
+    @property
+    def jit(self) -> _Jitted[_Args, _Result]: ...
+
+
+class _Shardable(Protocol[_Args, _Result]):
+    __name__: str
+    __doc__: str | None
+
+    def __call__(self, *args: _Args.args, **kwargs: _Args.kwargs) -> _Result: ...
+    @overload
+    def smap(self, mesh: jax.sharding.Mesh | None = None, *, jit: Literal[True]) -> _Jitted[_Args, _Result]: ...
+    @overload
+    def smap(self, mesh: jax.sharding.Mesh | None = None, jit: bool = False) -> Callable[_Args, _Result]: ...
+
+
+class _JitableSharded(
+    _Jitable[_Args, _Result], _Shardable[_Args, _Result], Protocol[_Args, _Result]
+):
+    pass
+
+
+@overload
+def jitable(
+    *, static_argnames: tuple[str, ...] = (), smap: None = None, jit: Literal[True] = True
+) -> Callable[[Callable[_Args, _Result]], _Jitable[_Args, _Result]]: ...
+@overload
+def jitable(
+    *, static_argnames: tuple[str, ...] = (), smap: dict, jit: Literal[True] = True
+) -> Callable[[Callable[_Args, _Result]], _JitableSharded[_Args, _Result]]: ...
+@overload
+def jitable(
+    *, static_argnames: tuple[str, ...] = (), smap: dict, jit: Literal[False]
+) -> Callable[[Callable[_Args, _Result]], _Shardable[_Args, _Result]]: ...
+def jitable(*, static_argnames=(), smap=None, jit=True):
+    """Attach compiled convenience methods while keeping the original function.
+
+    Args:
+        static_argnames: Static arguments shared by .jit and .smap.
+        smap: Options for shard_map_constructor; {} enables its defaults.
+            Its static_argnames may override the shared setting when necessary.
+        jit: False preserves interfaces that expose only .smap.
+
+    Returns:
+        A decorator adding .jit and optionally .smap to the original function.
+        Calls, signatures, docstrings and differentiation remain unchanged.
+    """
+
+    def attach(fn, /):
+        if jit:
+            fn.jit = jax.jit(fn, static_argnames=static_argnames)
+        if smap is not None:
+            options = {"static_argnames": static_argnames, **smap}
+            fn.smap = shard_map_constructor(fn, **options)
+        return fn
+
+    return attach

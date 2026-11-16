@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 @dataclass(unsafe_hash=True, slots=True)
 class LoggingConfig():
@@ -42,25 +42,25 @@ class FofConfig:
     alloc_fac_ilist: float = 32.
     alloc_fac_distr_links: float = 0.01
 
-    tree: TreeConfig = TreeConfig(
+    tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,
         coarse_fac = 8.,
         alloc_fac_nodes = 1.1,
         stop_coarsen = 2048,
         mass_centered = False
-    )
-    catalogue: FofCatalogueConfig = FofCatalogueConfig()
+    ))
+    catalogue: FofCatalogueConfig = field(default_factory=FofCatalogueConfig)
 
 @dataclass(unsafe_hash=True, slots=True)
 class KNNConfig:
     """Main nested config for k nearest neighbour search"""
     alloc_fac_ilist: float = 256.
 
-    tree: TreeConfig = TreeConfig(
+    tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,
         coarse_fac = 8.,
         alloc_fac_nodes = 1.,
         stop_coarsen = 2048,
         mass_centered = False,
         regularization=RegularizationConfig()
-    )
+    ))

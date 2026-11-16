@@ -1,3 +1,5 @@
+from jztree.jax_ext import jitable
+from typing import Literal
 from dataclasses import replace
 import numpy as np
 from typing import Any, Callable, Tuple
@@ -134,7 +136,7 @@ _segment_sort.jit = jax.jit(_segment_sort, static_argnames="smem_size")
 #                                          Dual Tree Walk                                          #
 # ------------------------------------------------------------------------------------------------ #
 
-def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None, 
+def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
                    alloc_fac_ilist: float = 32., return_counts: bool = False) -> InteractionList | tuple[InteractionList, jax.Array]:
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
@@ -203,6 +205,8 @@ _knn_dual_walk.smap = shard_map_constructor(_knn_dual_walk,
 # ------------------------------------------------------------------------------------------------ #
 #                                       User Exposed Function                                      #
 # ------------------------------------------------------------------------------------------------ #
+@jitable(static_argnames=("k", "boxsize", "result", "reduce_func", "output_order", "cfg"),
+         smap={'in_specs': (P(-1), None, None, P(-1), P(-1), None, None, None, None)})
 def knn(
         part: jax.Array | Pos,
         k: int,
@@ -211,8 +215,8 @@ def knn(
         part_query: jax.Array | Pos | None = None,
         result: str | jax.Array | Any = "rad_globalidx",
         reduce_func: Callable | None = None,
-        output_order: str = "input",
-        cfg: KNNConfig = KNNConfig()
+        output_order: Literal["input", "z"] = "input",
+        cfg: KNNConfig | None = None
     ) -> Tuple[jax.Array, jax.Array]:
     """The main function executing the nearest neighbour search.
     
@@ -241,8 +245,19 @@ def knn(
         output_order: May be "input" or "z".
         cfg: Config object that controls lower-level details of the algorithm
     Returns:
-        tuple (rnn, inn) with neighbour radii and indices
+        Requested results, or a tuple when multiple result keys are selected.
+        The default is (rnn, inn), containing neighbour radii and indices.
+
+    Notes:
+        Use ``knn.jit(...)`` or ``knn.smap(mesh, jit=True)(...)``. ``k``,
+        ``boxsize``, ``result``, ``reduce_func``, ``output_order`` and ``cfg``
+        are static. ``result="drad"`` recomputes non-periodic distances in JAX
+        for reverse-mode differentiation with neighbour selection held fixed;
+        it currently does not apply periodic wrapping. Ordinary ``"rad"``
+        results and discrete neighbour indices are not differentiable outputs.
     """
+    if cfg is None:
+        cfg = KNNConfig()
     assert output_order in ("z", "input")
 
     rank, ndev, axis_name = get_rank_info()
@@ -356,10 +371,3 @@ def knn(
         res = tree_map_by_len(lambda x: x[inverse], res, len(origin_q.idx))
     
     return res
-knn.jit = jax.jit(knn,
-    static_argnames=("k", "boxsize", "result", "reduce_func", "output_order", "cfg")
-)
-knn.smap = shard_map_constructor(knn,
-    in_specs=(P(-1), None, None, P(-1), P(-1), None, None, None, None),
-    static_argnames=("k", "boxsize", "result", "reduce_func", "output_order", "cfg")
-)
