@@ -302,3 +302,29 @@ def test_geom_cent(dtype, dim):
             np.testing.assert_array_equal(restored.ispl, tree.lvl.ispl)
             assert np.isnan(np.asarray(restored.data)[n:]).all()
             assert np.isnan(np.asarray(restored.fill_values)).all()
+
+
+def test_config_representation_and_dynamic_thresholds():
+    from dataclasses import replace
+    from io import StringIO
+    from jztree.config import KNNConfig, RegularizationConfig
+
+    cfg = KNNConfig()
+    output = StringIO()
+    cfg.print(file=output, links=None)
+    assert 'KNNConfig' in output.getvalue()
+    assert 'regularize_percentile = 90.0' in output.getvalue()
+    assert '\x1b' not in repr(cfg)
+    traces = []
+
+    @jax.jit
+    def thresholds(config):
+        traces.append(None)
+        return config.tree.regularization.max_volume_fac
+
+    assert thresholds(cfg) == 20
+    changed = replace(cfg, tree=replace(cfg.tree, regularization=RegularizationConfig(max_volume_fac=30.)))
+    assert thresholds(changed) == 30
+    assert len(traces) == 1
+    leaves, structure = jax.tree.flatten(cfg)
+    assert repr(jax.tree.unflatten(structure, leaves)) == repr(cfg)

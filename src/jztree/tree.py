@@ -1,3 +1,4 @@
+from jztree.jax_ext import jitable
 import numpy as np
 import jax
 import jax.numpy as jnp
@@ -11,7 +12,7 @@ from .config import TreeConfig, RegularizationConfig
 from .tools import cumsum_starting_with_zero, div_ceil, inverse_of_splits, map_in_range, masked_scatter
 from .comm import send_to_left, send_to_right, shift_particles_left
 from .comm import all_to_all_with_splits, global_splits, all_to_all_with_irank, in_shard_map_context
-from .jax_ext import pcast_like, get_rank_info, tree_map_by_len, raise_if, shard_map_constructor
+from .jax_ext import pcast_like, get_rank_info, tree_map_by_len, raise_if
 from .jax_ext import concatenate_pytrees, separate_pytrees
 from .stats import statistics, stats_callback, AllocStats
 
@@ -95,6 +96,7 @@ def _zsort_impl(x: jax.Array, block_size=64):
 
     return pos, ids
 
+@jitable()
 def zsort(pos: jax.Array | Pos) -> Tuple[jax.Array | Pos, jax.Array]:
     """Brings position vectors into z-order
 
@@ -148,8 +150,8 @@ def zsort(pos: jax.Array | Pos) -> Tuple[jax.Array | Pos, jax.Array]:
     eval.defvjp(eval_fwd, eval_bwd)
 
     return eval(pos)
-zsort.jit = jax.jit(zsort)
 
+@jitable(static_argnames=('block_size', 'leaf_search'))
 def search_sorted_z(posz: jax.Array, posz_query: jax.Array, block_size: int = 64, leaf_search=False):
     """Finds the indices in xz where elements of xz_query would be inserted to keep order.
     
@@ -166,7 +168,6 @@ def search_sorted_z(posz: jax.Array, posz_query: jax.Array, block_size: int = 64
         jax.lax.stop_gradient(posz), jax.lax.stop_gradient(posz_query), 
         block_size=np.uint64(block_size), leaf_search=leaf_search)[0]
     return inds
-search_sorted_z.jit = jax.jit(search_sorted_z, static_argnames=("block_size", "leaf_search"))
 
 def find_regularization_level(lvl: jax.Array, linfo: LevelInfo, weights: jax.Array | None = None,
                               max_vol_fac: float = 50., min_percentile: float = 90.):
@@ -197,6 +198,7 @@ def find_regularization_level(lvl: jax.Array, linfo: LevelInfo, weights: jax.Arr
 
     return levels[first_too_large]
 
+@jitable(static_argnames=('leaf_size', 'block_size'))
 def detect_leaf_boundaries(
         posz: jax.Array,
         ptype: jax.Array | None = None,
@@ -272,10 +274,8 @@ def detect_leaf_boundaries(
     splits = jnp.where(flag_split, size=alloc_size, fill_value=npart)[0].astype(jnp.int32)
 
     return splits
-detect_leaf_boundaries.jit = jax.jit(detect_leaf_boundaries,
-    static_argnames=("leaf_size", "block_size", "cfg_reg")
-)
 
+@jitable()
 def determine_znode_boundaries(posz: jax.Array, block_size: int = 64, nleaves: jnp.array = None) -> Tuple[jax.Array, jax.Array, jax.Array]:
     """Builds a Z-order tree from positions"""
     if nleaves is None:
@@ -296,8 +296,8 @@ def determine_znode_boundaries(posz: jax.Array, block_size: int = 64, nleaves: j
     )
 
     return lvl, lbound, rbound
-determine_znode_boundaries.jit = jax.jit(determine_znode_boundaries)
 
+@jitable()
 def get_node_geometry(posz: jax.Array, lbound: jax.Array, rbound: jax.Array, 
                       num: jax.Array | None = None, block_size: int = 64, 
                       result: str = "lvl_cent_ext", upper_extent: bool = False
@@ -346,7 +346,6 @@ def get_node_geometry(posz: jax.Array, lbound: jax.Array, rbound: jax.Array,
         return res[0]
     else:
         return tuple(res)
-get_node_geometry.jit = jax.jit(get_node_geometry)
 
 def distr_boundary_extend(posz, npart=None, block_size: int = 64):
     rank, ndev, axis_name = get_rank_info()
@@ -383,6 +382,7 @@ def distr_boundary_extend(posz, npart=None, block_size: int = 64):
 
     return ext_ll, ext_lr, ext_rl, ext_rr
 
+@jitable(smap={'in_specs': (P(-1), None, P(-1), P(-1), None, None)})
 def zsort_and_tree(
         part: Pos,
         cfg_tree: TreeConfig | None = None,
@@ -441,11 +441,8 @@ def zsort_and_tree(
         out_part.append(dtz[1])
     
     return (*out_part, th)
-zsort_and_tree.jit = jax.jit(zsort_and_tree, static_argnames="cfg_tree")
-zsort_and_tree.smap = shard_map_constructor(
-    zsort_and_tree, in_specs=(P(-1), None, P(-1), P(-1), None, None), static_argnames="cfg_tree"
-)
 
+@jitable(smap={'in_specs': (P(-1), None, P(-1))})
 def zsort_and_tree_multi_type(
         part: Tuple[Pos, ...],
         cfg_tree: TreeConfig | None = None,
@@ -499,11 +496,8 @@ def zsort_and_tree_multi_type(
         return partz, dataz, th
     else:
         return partz, th
-zsort_and_tree_multi_type.jit = jax.jit(zsort_and_tree_multi_type, static_argnames="cfg_tree")
-zsort_and_tree_multi_type.smap = shard_map_constructor(
-    zsort_and_tree_multi_type, in_specs=(P(-1), None, P(-1)), static_argnames="cfg_tree"
-)
 
+@jitable(static_argnames=('kahan_summation', 'block_size'))
 def center_of_mass(ispl: jax.Array, part: PosMass, kahan_summation: bool = True, block_size=32
                    ) -> PosMass:
     """Computes the center of mass of the nodes in the tree plane"""
@@ -525,13 +519,13 @@ def center_of_mass(ispl: jax.Array, part: PosMass, kahan_summation: bool = True,
     xm = pcast_like(xm, like=part.pos)
 
     return PosMass(pos=xm[...,:dim], mass=xm[...,dim])
-center_of_mass.jit = jax.jit(center_of_mass, static_argnames=['kahan_summation', 'block_size'])
 
 
 # ------------------------------------------------------------------------------------------------ #
 #                                       Domain Decomposition                                       #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('nsamp', 'equalize'), smap={'in_specs': (P(-1), P(-1), None, None)}, jit=False)
 def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize: bool = True):
     rank, ndev, axis_name = get_rank_info()
 
@@ -578,10 +572,8 @@ def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize:
         partz.num = dev_spl[-1]
 
     return partz, dataz
-distr_zsort.smap = shard_map_constructor(
-    distr_zsort, in_specs=(P(-1), P(-1), None, None), static_argnames=("nsamp", "equalize")
-)
 
+@jitable(static_argnames=('max_node_size',))
 def adjust_domain_for_nodesize(partz: Pos, max_node_size: int, dataz: Any | None = None):
     """Shifts particles so that nodes with size <= max_node_size always lie on a single GPU"""
     rank, ndev, axis_name = get_rank_info()
@@ -622,7 +614,6 @@ def adjust_domain_for_nodesize(partz: Pos, max_node_size: int, dataz: Any | None
     )
 
     return partz, dataz, lvl_bound
-adjust_domain_for_nodesize.jit = jax.jit(adjust_domain_for_nodesize, static_argnames="max_node_size")
 
 # ------------------------------------------------------------------------------------------------ #
 #                                      Tree Building Functions                                     #
@@ -791,6 +782,7 @@ def _get_tree_mass_centers(part: PosMass, ispl_n2n: PackedArray) -> Tuple[Packed
 
     return node_mcent, node_mass
 
+@jitable(static_argnames=('leaf',))
 def _reduce_node_bounds(data, splits, num_nodes, *, leaf=False):
     assert data.ndim == 2 and splits.ndim == 1
     assert data.dtype in (jnp.float32, jnp.float64)
@@ -802,7 +794,6 @@ def _reduce_node_bounds(data, splits, num_nodes, *, leaf=False):
         leaf=bool(leaf), dim=np.int32(dim), block_size=np.uint64(128))
     return pcast_like(bounds, data)
 
-_reduce_node_bounds.jit = jax.jit(_reduce_node_bounds, static_argnames=["leaf"])
 
 
 def _reconstruct_morton_centers(bounds, level, num):
@@ -828,6 +819,7 @@ def _get_bounding_boxes(pos, ispl_n2n: PackedArray, prop_spl: jax.Array):
     return bounds
 
 
+@jitable()
 def build_tree_hierarchy(
         partz: PosMass | jax.Array,
         cfg_tree: TreeConfig,
@@ -901,12 +893,12 @@ def build_tree_hierarchy(
     )
     
     return th
-build_tree_hierarchy.jit = jax.jit(build_tree_hierarchy, static_argnames=['cfg_tree'])
 
 # ------------------------------------------------------------------------------------------------ #
 #                                     Interaction List Helpers                                     #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('size_ilist', 'size_nodes'))
 def _dense_interaction_list(nnodes: jax.Array, size_nodes: int, size_ilist: int,
                            node_range: jax.Array | None = None) -> InteractionList:
     """A dense interaction list where all nodes interact with all other nodes.
@@ -942,8 +934,8 @@ def _dense_interaction_list(nnodes: jax.Array, size_nodes: int, size_ilist: int,
     stats_callback("allocation", AllocStats.record_filled_interactions, nint, size_ilist)
     
     return verify_ilist(InteractionList(ispl=ispl, isrc=ilist))
-_dense_interaction_list.jit = jax.jit(_dense_interaction_list, static_argnames=['size_ilist', 'size_nodes'])
 
+@jitable(static_argnames=('size_ilist', 'size_super'))
 def grouped_dense_interaction_list(nnodes: jax.Array | int, size_ilist: int,
                                    ngroup: int = 32, size_super: int | None = None,
                                    node_range: jax.Array | None = None,
@@ -1004,9 +996,6 @@ def grouped_dense_interaction_list(nnodes: jax.Array | int, size_ilist: int,
     stats_callback("allocation", AllocStats.record_filled_interactions, nint, size_ilist)
 
     return spl_super, ilist, nsuper_nodes
-grouped_dense_interaction_list.jit = jax.jit(
-    grouped_dense_interaction_list, static_argnames=["size_ilist", "size_super"]
-)
 
 def _linearly_grouped(num, size, ngroup=32):
     num = jnp.asarray(num, dtype=jnp.int32)

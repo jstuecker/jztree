@@ -1,18 +1,19 @@
-from dataclasses import dataclass, field
+from dataclasses import field
+from jztree.config_utils import config_dataclass
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=(), unsafe_hash=True, slots=True)
 class LoggingConfig():
     """Config dataclass controlling logging."""
     level : int = 1
     show_loc : bool = True
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=('regularize_percentile', 'max_volume_fac'), unsafe_hash=True, slots=True)
 class RegularizationConfig():
     """Config controlling regularization."""
     regularize_percentile: float = 90.
     max_volume_fac: float = 20.
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=('regularization',), unsafe_hash=True, slots=True)
 class TreeConfig():
     """Config dataclass controlling tree structure and allocation."""
     # structure:
@@ -31,12 +32,12 @@ class TreeConfig():
     mass_centered: bool = False
 
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=(), unsafe_hash=True, slots=True)
 class FofCatalogueConfig():
     """Config dataclass controlling aspects of friends-of-friends catalogues"""
     npart_min: int = 20
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=('tree', 'catalogue'), unsafe_hash=True, slots=True)
 class FofConfig:
     """Main nested config for friends-of-friends"""
     alloc_fac_ilist: float = 32.
@@ -51,7 +52,7 @@ class FofConfig:
     ))
     catalogue: FofCatalogueConfig = field(default_factory=FofCatalogueConfig)
 
-@dataclass(unsafe_hash=True, slots=True)
+@config_dataclass(data_fields=('tree',), unsafe_hash=True, slots=True)
 class KNNConfig:
     """Main nested config for k nearest neighbour search"""
     alloc_fac_ilist: float = 256.

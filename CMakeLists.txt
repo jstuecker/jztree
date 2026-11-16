@@ -227,3 +227,25 @@ install(
   FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/jztree_cuda/THIRD_PARTY_NOTICES"
   DESTINATION ${JZTREE_BACKEND_PACKAGE_NAME}
 )
+# Preserve source provenance for config links in installed wheels.
+find_package(Git QUIET)
+if(GIT_FOUND)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE CONFIG_SOURCE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" remote get-url origin
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE CONFIG_SOURCE_REMOTE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain -- src/jztree
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE CONFIG_SOURCE_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(NOT CONFIG_SOURCE_DIRTY AND CONFIG_SOURCE_REVISION MATCHES "^[0-9a-f]+$" AND
+     CONFIG_SOURCE_REMOTE MATCHES "^(https://github.com/|git@github.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$")
+    set(CONFIG_SOURCE_REPO "${CMAKE_MATCH_2}")
+    string(REGEX REPLACE "\\.git$" "" CONFIG_SOURCE_REPO "${CONFIG_SOURCE_REPO}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/jztree/_source.json.in"
+      "${CMAKE_CURRENT_BINARY_DIR}/jztree_source.json" @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/jztree_source.json"
+      DESTINATION jztree RENAME _source.json)
+  endif()
+endif()

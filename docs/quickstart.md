@@ -45,7 +45,7 @@ That's it already! The code has calculated the radii and the indices of the near
 
 As usual in **jax**, it is important to just-in-time (jit) compile functions to get good performance. Functions in **jz-tree** never use a @jax.jit decorator, to make it easier to debug them. However, for convenience we have added a .jit attribute that provides a jitted instance. E.g. if you check the **jztree.knn** module, just after the knn function you will find something like this:
 ```python
-knn.jit = jax.jit(knn, static_argnames=("k", "boxsize", "result", "reduce_func", "output_order", "cfg"))
+knn.jit = jax.jit(knn, static_argnames=("k", "boxsize", "result", "reduce_func", "output_order"))
 ```
 Of course you may instead use your own **jax.jit**, for example:
 

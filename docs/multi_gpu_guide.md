@@ -3,7 +3,7 @@
 If multi-GPU jobs hang during communication, try calling
 `jztree.jax_compat.fix_jax_environment()` on every process before JAX backend
 initialization (including device queries or `jax.distributed.initialize()`).
-See [Known issues](known_issues.md#jax-environment-workarounds) for usage and scope.
+See {ref}`Known issues <jax-environment-workarounds>` for usage and scope.
 
 This is a guide on how to use the multi-GPU functionality in **jz-tree**. All functionality works both in
 cases with a single host and multiple GPUs (e.g. if you allocate 4 GPUs on a single node with 1 task)
@@ -75,7 +75,8 @@ For each input and output of the function, we declare a partition spec that tell
 data is supposed to be split (in the input) or joined across the GPUs. `P()` means replication
 across all GPUs (therefore, not changing the shape), `P("gpus")` means that the data should be
 split in inputs and tiled in outputs along the "gpus" axis of the provided mesh. `None` can be used
-to indicate a static parameter.
+for replicated inputs, including dynamic configuration values. Static arguments
+are selected separately by the compilation helper.
 
 Inside the function, you can see that we create random numbers with different seeds on each device
 and then we calculate on each GPU locally the sum of squares and later do `jax.lax.psum` (involving

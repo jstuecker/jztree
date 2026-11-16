@@ -14,7 +14,7 @@ from .data import Pos, RankIdx, get_pos, get_num, get_num_total
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
 from .tools import masked_inverse
-from .jax_ext import raise_if, pcast_vma, pcast_like, shard_map_constructor, tree_map_by_len
+from .jax_ext import raise_if, pcast_vma, pcast_like, tree_map_by_len
 from .comm import get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
 from .stats import stats_callback, AllocStats, InteractionStats
 
@@ -27,6 +27,7 @@ jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA
 #                                             FFI Calls                                            #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('k', 'boxsize'))
 def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, boxsize=0.):
     """Finds the k nearest neighbors of xfind in the z-sorted positions xzsort
     """
@@ -61,8 +62,8 @@ def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, b
         boxsize=np.float32(boxsize), k=np.int32(k)
     )[0:2]
     return rnn, inn
-_knn_leaf2leaf.jit = jax.jit(_knn_leaf2leaf, static_argnames=("k", "boxsize"))
 
+@jitable(static_argnames=('k', 'boxsize'))
 def _knn_node2node_ilist(
         ilist: InteractionList,
         spl_parent: jax.Array,
@@ -114,8 +115,8 @@ def _knn_node2node_ilist(
     )
 
     return InteractionList(ispl, il, rad2=ilr2)
-_knn_node2node_ilist.jit = jax.jit(_knn_node2node_ilist, static_argnames=["k", "boxsize"])
 
+@jitable(static_argnames=('smem_size',))
 def _segment_sort(spl, key, val, smem_size=512):
     """Sorts key/val pairs within segments defined by isplit"""
     assert key.dtype == jnp.float32
@@ -130,12 +131,12 @@ def _segment_sort(spl, key, val, smem_size=512):
         spl, key, val, smem_size=np.uint64(smem_size)
     )
     return key_sorted, val_sorted
-_segment_sort.jit = jax.jit(_segment_sort, static_argnames="smem_size")
 
 # ------------------------------------------------------------------------------------------------ #
 #                                          Dual Tree Walk                                          #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('k', 'boxsize', 'alloc_fac_ilist', 'return_counts'), smap={'in_specs': (P(-1), None, None, None, None), 'static_argnames': ('k', 'boxsize', 'alloc_fac_ilist', 'return_counts')})
 def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
                    alloc_fac_ilist: float = 32., return_counts: bool = False) -> InteractionList | tuple[InteractionList, jax.Array]:
     rank, ndev, axis_name = get_rank_info()
@@ -196,16 +197,11 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
     ilist, counts = jax.lax.fori_loop(0, nlevels, handle_level,
         (ilist, counts), unroll=True)
     return (ilist, counts) if return_counts else ilist
-_knn_dual_walk.jit = jax.jit(_knn_dual_walk, static_argnames=["k", "boxsize", "alloc_fac_ilist", "return_counts"])
-_knn_dual_walk.smap = shard_map_constructor(_knn_dual_walk,
-    in_specs=(P(-1), None, None, None, None),
-    static_argnames=("k", "boxsize", "alloc_fac_ilist", "return_counts")
-)
 
 # ------------------------------------------------------------------------------------------------ #
 #                                       User Exposed Function                                      #
 # ------------------------------------------------------------------------------------------------ #
-@jitable(static_argnames=("k", "boxsize", "result", "reduce_func", "output_order", "cfg"),
+@jitable(static_argnames=('k', 'boxsize', 'result', 'reduce_func', 'output_order'),
          smap={'in_specs': (P(-1), None, None, P(-1), P(-1), None, None, None, None)})
 def knn(
         part: jax.Array | Pos,
@@ -250,8 +246,8 @@ def knn(
 
     Notes:
         Use ``knn.jit(...)`` or ``knn.smap(mesh, jit=True)(...)``. ``k``,
-        ``boxsize``, ``result``, ``reduce_func``, ``output_order`` and ``cfg``
-        are static. ``result="drad"`` recomputes distances in JAX
+        ``boxsize``, ``result``, ``reduce_func`` and ``output_order`` are
+        static; config fields declare their own static/dynamic behavior. ``result="drad"`` recomputes distances in JAX
         for reverse-mode differentiation with neighbour selection held fixed;
         periodic distances use the minimum image. Ordinary ``"rad"``
         results and discrete neighbour indices are not differentiable outputs.

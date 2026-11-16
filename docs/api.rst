@@ -11,8 +11,15 @@ Use ``function.jit(...)`` where provided to compile with the documented static
 arguments. ``function.smap(mesh, jit=True)(...)`` runs a distributed calculation
 using the expanding particle layout described in the :doc:`multi_gpu_guide`.
 These helpers keep the ordinary Python function available for composition.
-Static configurations, ``k``, ``boxsize`` and FoF linking lengths must be known
-while tracing; changing them may require recompilation.
+Structural config fields, ``k``, ``boxsize`` and FoF linking lengths must be known
+while tracing; changing them may require recompilation. Regularization thresholds
+are dynamic values; tree topology remains discrete.
+
+Configs have a nested plain-text representation. Use ``cfg.print()`` for optional
+Rich colours and GitHub source links, or ``cfg.print(links="local")`` for local
+file links when supported by your viewer. ``links=None`` disables links. Source
+links use the checkout remote and commit, or wheel build metadata; no network
+verification is performed. Missing metadata leaves class names unlinked.
 
 Autodiff support depends on the operation. ``zsort`` provides a reverse-mode
 rule that maps gradients back through the selected permutation; sorting decisions

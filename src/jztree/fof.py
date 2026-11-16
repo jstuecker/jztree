@@ -1,3 +1,4 @@
+from jztree.jax_ext import jitable
 from typing import Literal
 import numpy as np
 from typing import Tuple
@@ -16,7 +17,7 @@ from .tree import simplify_interaction_list, zsort_and_tree, distr_grouped_dense
 from .comm import pytree_len, all_to_all_with_irank, all_to_all_request
 from .comm import all_to_all_request_children, all_to_all_with_splits
 from .comm import in_shard_map_context
-from .jax_ext import pcast_vma, pcast_like, get_rank_info, shard_map_constructor, tree_map_by_len
+from .jax_ext import pcast_vma, pcast_like, get_rank_info, tree_map_by_len
 from .jax_ext import raise_if, get_vma
 from .stats import statistics, stats_callback, AllocStats
 
@@ -30,6 +31,7 @@ jax.ffi.register_ffi_target("NodeToChildLabel", ffi_fof.NodeToChildLabel(), plat
 #                                             FFI Calls                                            #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('boxsize', 'rlink', 'block_size'))
 def _fof_node2node(
         ilist: InteractionList, spl_parent: jax.Array, node_data: jax.Array, node_igroup: jax.Array,
         rlink: float, boxsize: float = 0., block_size: int = 32
@@ -70,9 +72,6 @@ def _fof_node2node(
     stats_callback("allocation", AllocStats.record_filled_interactions, n1, n2)
 
     return node_igroup, node_ilist
-_fof_node2node.jit = jax.jit(
-    _fof_node2node, static_argnames=["boxsize", "rlink", "block_size"]
-)
 
 def _insert_links(igroup, iA, iB, num_links: jax.Array | None = None, block_size=64):
     igroup = jnp.asarray(igroup, dtype=jnp.int32)
@@ -92,6 +91,7 @@ def _insert_links(igroup, iA, iB, num_links: jax.Array | None = None, block_size
     
     return pcast_like(igr_out, like=igroup)
 
+@jitable(static_argnames=('size_child', 'rlink', 'block_size'))
 def _node_to_child_label(igroup: jax.Array, bounds: jax.Array, spl: jax.Array,
                          rlink: float, num: int | None = None,
                          size_child: int | None = None,
@@ -119,8 +119,8 @@ def _node_to_child_label(igroup: jax.Array, bounds: jax.Array, spl: jax.Array,
         igroup_child = jnp.where(jnp.arange(size_child, dtype=jnp.int32) < num, igroup_child, 0)
 
     return igroup_child
-_node_to_child_label.jit = jax.jit(_node_to_child_label, static_argnames=("size_child", "rlink", "block_size"))
 
+@jitable(static_argnames=('rlink', 'boxsize', 'alloc_fac_ilist'))
 def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac_ilist: int = 128
                   ) -> Tuple[FofNodeData, InteractionList]:
     nplanes = th.num_planes()
@@ -164,8 +164,8 @@ def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac
     node_data = FofNodeData(igroup, spl_n2n.get(0, size+1), bounds.get(0, size))
 
     return node_data, ilist
-_fof_dual_walk.jit = jax.jit(_fof_dual_walk, static_argnames=["rlink", "boxsize", "alloc_fac_ilist"])
 
+@jitable(static_argnames=('rlink', 'boxsize', 'block_size'))
 def _fof_leaf2leaf(leaf_data: FofNodeData, ilist: InteractionList, posz: jax.Array,
                    rlink: float, boxsize: float = 0., block_size=32):
     assert len(leaf_data.spl) == len(ilist.ispl) == len(leaf_data.igroup)+1 == len(leaf_data.bounds)+1
@@ -185,7 +185,6 @@ def _fof_leaf2leaf(leaf_data: FofNodeData, ilist: InteractionList, posz: jax.Arr
     )[0]
 
     return igroup
-_fof_leaf2leaf.jit = jax.jit(_fof_leaf2leaf, static_argnames=["rlink", "boxsize", "block_size"])
 
 # ------------------------------------------------------------------------------------------------ #
 #                                         Helper Functions                                         #
@@ -240,6 +239,7 @@ def fof_is_superset(igroup_sup, igroup, mask = None):
 #                                        Distributed Linking                                       #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable()
 def _distr_link_step(igroup: jax.Array, labels: Label, links: Link, nlinks: jax.Array
                            ) -> Tuple[jax.Array, Label, Link, jax.Array]:
     rank, ndev, axis_name = get_rank_info()
@@ -306,7 +306,6 @@ def _distr_link_step(igroup: jax.Array, labels: Label, links: Link, nlinks: jax.
     )
 
     return igroup, labels, remaining_links, jnp.sum(valid & ~was_resolved)
-_distr_link_step.jit = jax.jit(_distr_link_step)
 
 def _distr_contract(labels: Label, igroup: jax.Array, dev_spl: int):
     rank, ndev, axis_name = get_rank_info()
@@ -387,6 +386,7 @@ def _distr_detect_new_cross_task_links(igroup, igroup_new, origin_group, dev_spl
 #                                          Distributed FoF                                         #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('alloc_fac_ilist', 'boxsize', 'rlink', 'size_links'))
 def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0., 
                          alloc_fac_ilist = 32, size_links = None
                         ) -> Tuple[FofNodeData, InteractionList, PackedArray]:
@@ -469,10 +469,8 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
     node_data = FofNodeData(igroup, spl=l2p, bounds=bounds.get(0, size))
 
     return node_data, ilist, link_data
-_distr_fof_dual_walk.jit = jax.jit(
-    _distr_fof_dual_walk, static_argnames=("alloc_fac_ilist", "boxsize", "rlink", "size_links")
-)
 
+@jitable(static_argnames=('rlink', 'boxsize', 'block_size'))
 def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
                         link_data: PackedArray, posz: jax.Array,
                         rlink: float, boxsize: float = 0., block_size=32) -> Label:
@@ -535,7 +533,6 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
     labels.ilocal_segment = iseg_new
 
     return labels
-_distr_fof_leaf2leaf.jit = jax.jit(_distr_fof_leaf2leaf, static_argnames=["rlink", "boxsize", "block_size"])
 
 # ------------------------------------------------------------------------------------------------ #
 #                                   Ordering particles by groups                                   #
@@ -552,6 +549,7 @@ def _fof_order(igroup: jax.Array, part: ParticleData, npart: int | None = None):
 
     return part, counts
 
+@jitable(static_argnames=('size_out',), smap={'in_specs': (P(-1), P(-1), None)}, jit=False)
 def _distr_fof_order(label: Label, part: ParticleData, size_out: int | None = None):
     """Rearanges particles in group-order and determines group-count at root-particles
 
@@ -656,9 +654,6 @@ def _distr_fof_order(label: Label, part: ParticleData, size_out: int | None = No
     part.num = dev_spl[-1]
 
     return part, gcnt
-_distr_fof_order.smap = shard_map_constructor(_distr_fof_order,
-    in_specs=(P(-1), P(-1), None), static_argnames=["size_out"]
-)
 
 # ------------------------------------------------------------------------------------------------ #
 #                                      Fof Catalogue Reduction                                     #
@@ -696,6 +691,7 @@ def _distr_cross_task_group_info(group_counts: jax.Array, npart: int, npart_min:
 
     return first_group_rank, first_group_count
 
+@jitable(static_argnames=('boxsize', 'size_cata'), smap={'in_specs': (P(-1), P(-1), None, None, None)}, jit=False)
 def _fof_catalogue_from_groups(
         part: ParticleData, # Particles must be in Group order! (See fof_order/distr_fof_order)
         group_counts: jax.Array,
@@ -821,15 +817,12 @@ def _fof_catalogue_from_groups(
     cata = tree_map_by_len(remove_first, cata, len(cata.count))
 
     return cata
-_fof_catalogue_from_groups.smap = shard_map_constructor(_fof_catalogue_from_groups,
-    in_specs=(P(-1), P(-1), None, None, None),
-    static_argnames=["cfg_cata", "boxsize", "size_cata"]
-)
 
 # ------------------------------------------------------------------------------------------------ #
 #                                          User Interface                                          #
 # ------------------------------------------------------------------------------------------------ #
 
+@jitable(static_argnames=('rlink', 'boxsize', 'output_order'))
 def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0., 
                cfg: FofConfig | None = None, th: TreeHierarchy | None = None,
                output_order: Literal["input", "z"] = "z") -> Tuple[jax.Array | Pos, jax.Array]:
@@ -874,8 +867,8 @@ def fof_labels(part: jax.Array | Pos, rlink: float, boxsize: float = 0.,
         return part, igroup
     else:
         return partz, igroupz
-fof_labels.jit = jax.jit(fof_labels, static_argnames=["rlink", "boxsize", "cfg", "output_order"])
 
+@jitable(static_argnames=('rlink', 'boxsize', 'linearize_labels'), smap={'in_specs': (P(-1), None, None, None, P(-1), None)}, jit=False)
 def distr_fof_labels(
         part: Pos, rlink: float, boxsize: float = 0., cfg: FofConfig | None = None,
         th: TreeHierarchy | None = None, linearize_labels: bool = False
@@ -925,11 +918,8 @@ def distr_fof_labels(
         return partz, igroup
     else:
         return partz, labels
-distr_fof_labels.smap = shard_map_constructor(distr_fof_labels,
-    in_specs=(P(-1), None, None, None, P(-1), None),
-    static_argnames=["cfg", "rlink", "boxsize", "linearize_labels"]
-)
 
+@jitable(static_argnames=('rlink', 'boxsize'), smap={'in_specs': (P(-1), None, None, None, P(-1))})
 def fof_and_catalogue(
         part: ParticleData,
         rlink: float,
@@ -970,10 +960,3 @@ def fof_and_catalogue(
     catalogue = _fof_catalogue_from_groups(partf, counts, cfg.catalogue, boxsize=boxsize)
 
     return partf, catalogue
-fof_and_catalogue.jit = jax.jit(fof_and_catalogue,
-    static_argnames=["rlink", "boxsize", "cfg"]
-)
-fof_and_catalogue.smap = shard_map_constructor(fof_and_catalogue,
-    in_specs=(P(-1), None, None, None, P(-1)),
-    static_argnames=["rlink", "boxsize", "cfg"]
-)

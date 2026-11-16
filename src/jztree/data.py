@@ -1,3 +1,4 @@
+from jztree.jax_ext import jitable
 from typing import Literal
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -655,6 +656,7 @@ class FofCatalogue:
         flat_cata.ngroups = jnp.sum(flat_cata.ngroups)
         return flat_cata
 
+@jitable(static_argnames=('size_out', 'offset_mode'))
 def squeeze_catalogue(
         cata: FofCatalogue,
         size_out: int | None = None,
@@ -705,8 +707,8 @@ def squeeze_catalogue(
                 cata_sq.offset = jnp.astype(cata_sq.offset, jnp.int64) + spl[irank]
         
         return cata_sq
-squeeze_catalogue.jit = jax.jit(squeeze_catalogue, static_argnames=("size_out", "offset_mode"))
 
+@jitable(static_argnames=('descending', 'by'))
 def sort_catalogue(cata: FofCatalogue, by: str = "count", descending: bool = True):
     key = getattr(cata, by, None)
     assert key is not None, f"catalogue doesn't have {by}"
@@ -715,7 +717,6 @@ def sort_catalogue(cata: FofCatalogue, by: str = "count", descending: bool = Tru
     isort = jnp.argsort(key, descending=descending)
 
     return tree_map_by_len(lambda x: x[isort], cata, len(isort))
-sort_catalogue.jit = jax.jit(sort_catalogue, static_argnames=("descending", "by"))
 
 def catalogues_equal(c1: FofCatalogue, c2: FofCatalogue):
     flag_tree = jax.tree.map(lambda a, b: jnp.all(a==b), c1, c2)

@@ -1,3 +1,4 @@
+from jztree.jax_ext import jitable
 import inspect
 import os
 import numpy as np
@@ -179,6 +180,7 @@ def masked_scatter(mask, arr, indices, values):
     indices = jnp.where(mask, indices, len(arr))
     return arr.at[indices].set(values)
 
+@jitable()
 def multi_to_dense(x: jax.Array, spl: jax.Array, out_size: int | None = None) -> jax.Array:
     """x[ndev,n], spl[ndev+1] -> x[ndev*n]"""
     ndev = len(x)
@@ -193,7 +195,6 @@ def multi_to_dense(x: jax.Array, spl: jax.Array, out_size: int | None = None) ->
         return xout[:out_size]
 
     return xout
-multi_to_dense.jit = jax.jit(multi_to_dense)
 
 def set_range(arr : jax.Array, values, start, end):
     if(len(arr) / len(values) >= 4):
