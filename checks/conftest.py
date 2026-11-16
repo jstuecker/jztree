@@ -1,6 +1,8 @@
 import jax
 import jax.numpy as jnp
 import pytest
+import json
+from jztree.jax_compat import fix_jax_environment
 from jztree.config import TreeConfig
 from jztree.data import PosMass
 from jztree.tree import zsort, build_tree_hierarchy
@@ -13,6 +15,8 @@ import os
 # ------------------------------------------------------------------------------------------------ #
 
 def pytest_addoption(parser):
+    parser.addoption("--jax-fixes", action="store_true",
+                     help="Apply version-specific GPU environment workarounds before JAX initialization")
     parser.addoption( "--quick", action="store_true", default=False,
         help="Quick mode: deselect slow tests and reduce parametrized tests to first case.",
     )
@@ -28,7 +32,12 @@ def pytest_configure(config):
     config.addinivalue_line( "markers",
         "shrink_in_quick(keep_index=0): in --quick mode, keep only the parametrized at index",
     )
-    # Your existing setup:
+    if config.getoption("--jax-fixes"):
+        fix_jax_environment()
+    print("JAX_ENV " + json.dumps({
+        "jax": jax.__version__, "XLA_FLAGS": os.environ.get("XLA_FLAGS", ""),
+        "NCCL_CUMEM_ENABLE": os.environ.get("NCCL_CUMEM_ENABLE"),
+    }), flush=True)
     if should_init_jax_distributed():
         jax.distributed.initialize(
             heartbeat_timeout_seconds=30,
@@ -152,3 +161,16 @@ def pos_mass_z(npart):
 def tree_hierarchy(pos_mass_z):
     th = jax.block_until_ready(build_tree_hierarchy.jit(pos_mass_z, cfg_tree=TreeConfig()))
     return th
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    if item.config.getoption("--jax-fixes"):
+        print(f"CLUSTER_TEST_START rank={jax.process_index()} {item.nodeid}", flush=True)
+    yield
+    if item.config.getoption("--jax-fixes"):
+        print(f"CLUSTER_TEST_END rank={jax.process_index()} {item.nodeid}", flush=True)
+
+
+def pytest_runtest_logreport(report):
+    if report.failed:
+        print(f"CLUSTER_TEST_FAILURE {report.nodeid} ({report.when})\n{report.longrepr}", flush=True)
