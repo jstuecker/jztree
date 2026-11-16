@@ -15,6 +15,8 @@ import os
 # ------------------------------------------------------------------------------------------------ #
 
 def pytest_addoption(parser):
+    parser.addoption("--camels", action="store_true",
+                     help="Run optional FoF validation using the CAMELS snapshot and hfof")
     parser.addoption("--jax-fixes", action="store_true",
                      help="Apply version-specific GPU environment workarounds before JAX initialization")
     parser.addoption( "--quick", action="store_true", default=False,
@@ -164,13 +166,13 @@ def tree_hierarchy(pos_mass_z):
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
-    if item.config.getoption("--jax-fixes"):
+    if os.environ.get("CLUSTER_TEST_EXPECTED_GPUS"):
         print(f"CLUSTER_TEST_START rank={jax.process_index()} {item.nodeid}", flush=True)
     yield
-    if item.config.getoption("--jax-fixes"):
+    if os.environ.get("CLUSTER_TEST_EXPECTED_GPUS"):
         print(f"CLUSTER_TEST_END rank={jax.process_index()} {item.nodeid}", flush=True)
 
 
 def pytest_runtest_logreport(report):
-    if report.failed:
+    if report.failed and os.environ.get("CLUSTER_TEST_EXPECTED_GPUS"):
         print(f"CLUSTER_TEST_FAILURE {report.nodeid} ({report.when})\n{report.longrepr}", flush=True)

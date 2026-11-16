@@ -494,3 +494,11 @@ returns expanded `(device, capacity, 3)` particle storage, including per-device
 live counts and a 25% simulation redistribution reserve. Pass it directly to jztree's mapped functions; do not
 call `expand_particles` on it. Its physical masses come from DISCO-FM's
 cosmology. `discodj_particles` retains its unit-total-mass convention.
+
+### Optional CAMELS validation
+
+The independent FoF comparison against `hfof` on a CAMELS snapshot is opt-in.
+Install `hfof`, `h5py`, and `hdf5plugin`, run `python checks/prepare_tests.py`
+from the repository root, then run
+`python -m pytest checks/tests/test_fof.py::test_hfof_labels_camels --camels`.
+The CAMELS group catalogue is not required.
