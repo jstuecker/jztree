@@ -37,6 +37,7 @@ Related projects
    installation.md
    quickstart.md
    multi_gpu_guide.md
+   known_issues.md
    developer_guide.md
    api.rst
    attribution.md

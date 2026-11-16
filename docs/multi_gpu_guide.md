@@ -1,4 +1,10 @@
 # Advanced Guide: Multi-GPU
+
+If multi-GPU jobs hang during communication, try calling
+`jztree.jax_compat.fix_jax_environment()` on every process before JAX backend
+initialization (including device queries or `jax.distributed.initialize()`).
+See [Known issues](known_issues.md#jax-environment-workarounds) for usage and scope.
+
 This is a guide on how to use the multi-GPU functionality in **jz-tree**. All functionality works both in
 cases with a single host and multiple GPUs (e.g. if you allocate 4 GPUs on a single node with 1 task)
 or in multi-host multi-GPU setups (e.g. 4 nodes with 4 GPUs each with 16 tasks).
