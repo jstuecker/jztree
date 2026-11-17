@@ -376,12 +376,6 @@ step/job timeout. This feature requires a peer-terminating launcher; it does not
 send signals to other ranks itself. JAX heartbeat timeouts alone do not establish
 that a live but blocked process has failed.
 
-The deliberately failing probes in `checks/failfast_probes` are excluded from
-default test discovery. Selecting that directory explicitly enables fail-fast
-mode. Named suites `fail-fast-4gpu` and `fail-fast-8gpu` run scientific success
-checks, isolated one-rank failures, and an intentional external-timeout probe.
-They are diagnostic suites and are expected to contain failed/timed-out phases.
-
 `configure_distributed_fail_fast()` explicitly disables JAX's cooperative
 preemption service before initialization. Otherwise that service can intercept
 Slurm's SIGTERM and leave peers waiting for heartbeat failure. This policy trades
