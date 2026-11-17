@@ -473,9 +473,9 @@ For the main `packaging/jztree` package, the wheel is expected to be `py3-none-a
 
 * Re-running a builder is safe; it will rebuild and overwrite outputs for the selected targets.
 * We intentionally do **not** upload to PyPI automatically. Upload is done manually after verification.
-### DISCO-FM integration checks
+### DISCO-DJ integration checks
 
-Cosmological inputs require [DISCO-FM](https://github.com/jstuecker/DISCO-FM),
+Cosmological inputs require [DISCO-DJ](https://github.com/jstuecker/DISCO-FM),
 which still installs the Python package `discodj`. Install the current repository
 in the test environment; the former `DiscoDJ` class API is no longer used.
 The helpers use native FFI particle-mesh forces, first-order LPT at `a=0.02`,
@@ -492,7 +492,7 @@ pytest 'benchmarks/bench_fof.py::bench_fof_cosmo[16]'
 `test_discodj_fof` additionally requires multiple GPUs. `multi_gpu_dj_sim` now
 returns expanded `(device, capacity, 3)` particle storage, including per-device
 live counts and a 25% simulation redistribution reserve. Pass it directly to jztree's mapped functions; do not
-call `expand_particles` on it. Its physical masses come from DISCO-FM's
+call `expand_particles` on it. Its physical masses come from DISCO-DJ's
 cosmology. `discodj_particles` retains its unit-total-mass convention.
 
 ### Optional CAMELS validation

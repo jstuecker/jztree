@@ -19,11 +19,11 @@
   with index-based topology tie-breaking.
 * Preserve the input dtype in FoF catalogue accumulation; large float32 groups
   can show summation-order differences between device partitions.
-* Support explicit multi-slice device meshes in the DISCO-FM particle helper.
+* Support explicit multi-slice device meshes in the DISCO-DJ particle helper.
 * Include `jztree_utils` in non-editable wheels.
 * Add opt-in JAX GPU communication workarounds, applied before backend initialization.
 * Respect explicit CUDA architecture settings and use the native GPU by default.
-* Update cosmological checks to DISCO-FM's functional API and preserve distributed
+* Update cosmological checks to DISCO-DJ's functional API and preserve distributed
   particle counts and padding.
 
 Configuration fields now distinguish static compilation choices from runtime

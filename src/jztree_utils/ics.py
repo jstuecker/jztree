@@ -75,7 +75,7 @@ def hernquist_particles(N, a=1., M=1., anisotropy=0., seed=None):
     return ParticleData(pos=pos, mass=mass, vel=vel)
 
 def discodj_sim(res, boxsize=100., n_steps=16):
-    """Run DISCO-FM locally or inside a shard map (the import remains ``discodj``)."""
+    """Run DISCO-DJ locally or inside a shard map (the import remains ``discodj``)."""
     from discodj import config, sim
 
     cfg = config.SimConfig(
@@ -98,7 +98,7 @@ discodj_particles.jit = jax.jit(discodj_particles, static_argnames=("res", "boxs
 
 
 def multi_gpu_dj_sim(boxsize=1000., num_per_device=512**3) -> ParticleData:
-    """Return DISCO-FM particles in expanded (device, capacity, 3) layout.
+    """Return DISCO-DJ particles in expanded (device, capacity, 3) layout.
 
     Preserve each device's live count and padding for subsequent distributed FoF.
     Positions are in Mpc/h, masses in Msun/h, and velocities are canonical momenta.
@@ -113,7 +113,7 @@ def multi_gpu_dj_sim(boxsize=1000., num_per_device=512**3) -> ParticleData:
                              axis_types=(jax.sharding.AxisType.Explicit,))
 
     def run():
-        # DISCO-FM stores masses in 1e10 Msun/h; these helpers use Msun/h.
+        # DISCO-DJ stores masses in 1e10 Msun/h; these helpers use Msun/h.
         part = discodj_sim(nres, boxsize)
         return ParticleData(
             pos=part.pos, vel=part.vel, mass=part.mass * 1e10,
