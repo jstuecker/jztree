@@ -475,9 +475,9 @@ For the main `packaging/jztree` package, the wheel is expected to be `py3-none-a
 * We intentionally do **not** upload to PyPI automatically. Upload is done manually after verification.
 ### DISCO-DJ integration checks
 
-Cosmological inputs require [DISCO-DJ](https://github.com/jstuecker/DISCO-FM),
-which still installs the Python package `discodj`. Install the current repository
-in the test environment; the former `DiscoDJ` class API is no longer used.
+The optional cosmological integration checks require DISCO-DJ (the Python
+package `discodj`) in the developer test environment. The former `DiscoDJ`
+class API is no longer used.
 The helpers use native FFI particle-mesh forces, first-order LPT at `a=0.02`,
 and BullFrog evolution to `a=1`.
 
