@@ -229,6 +229,8 @@ __global__ void KnnLeaf2LeafKernel(
 
         if(use_rmin)
             rinfo = rmin_info[ipartQ];
+        // Preserve the cumulative tie count for the next pass.
+        int remaining_equals = use_rmin ? rinfo.nskip_equals : 0;
 
         Vec<dim,tvec> posQ = xQ[ipartQ];
 
@@ -271,8 +273,8 @@ __global__ void KnnLeaf2LeafKernel(
                         nearestK.consider(r2, p.id);
                     }
                     else if(r2 == rinfo.rmin2) {
-                        if(rinfo.nskip_equals > 0)
-                            rinfo.nskip_equals -= 1;
+                        if(remaining_equals > 0)
+                            remaining_equals -= 1;
                         else
                             nearestK.consider(r2, p.id);
                     }
