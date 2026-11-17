@@ -1,3 +1,5 @@
+pytest_plugins = ["failfast_plugin"]
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -40,6 +42,10 @@ def pytest_configure(config):
         "jax": jax.__version__, "XLA_FLAGS": os.environ.get("XLA_FLAGS", ""),
         "NCCL_CUMEM_ENABLE": os.environ.get("NCCL_CUMEM_ENABLE"),
     }), flush=True)
+    if config.getoption("distributed_fail_fast"):
+        from jztree.distributed import configure_distributed_fail_fast
+        configure_distributed_fail_fast()
+        print("FAILFAST_PREEMPTION disabled", flush=True)
     if should_init_jax_distributed():
         jax.distributed.initialize(
             heartbeat_timeout_seconds=30,

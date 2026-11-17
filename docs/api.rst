@@ -123,3 +123,10 @@ including nested configs, are pytree children. Mark structural values with
 The config objects themselves need neither hashing nor ``static_argnames``.
 This follows DISCO-DJ's field-level convention without importing its full
 configuration framework. String selectors should be declared as static fields.
+
+Distributed failure handling
+----------------------------
+
+.. autofunction:: jztree.distributed.configure_distributed_fail_fast
+
+.. autofunction:: jztree.distributed.fatal_distributed_errors

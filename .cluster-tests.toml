@@ -1,0 +1,118 @@
+version = 1
+
+[suites.fail-fast-4gpu]
+job_minutes = 28
+build_minutes = 8
+[[suites.fail-fast-4gpu.phases]]
+name = "success-before"
+layout = "distributed"
+nodes = 1
+minutes = 3
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_success.py"]
+[[suites.fail-fast-4gpu.phases]]
+name = "python_call"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_call"]
+[[suites.fail-fast-4gpu.phases]]
+name = "python_setup"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_setup"]
+[[suites.fail-fast-4gpu.phases]]
+name = "python_teardown"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_teardown"]
+[[suites.fail-fast-4gpu.phases]]
+name = "application_context"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_application_context"]
+[[suites.fail-fast-4gpu.phases]]
+name = "callback"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_callback"]
+[[suites.fail-fast-4gpu.phases]]
+name = "callback-worker"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_callback_worker"]
+[[suites.fail-fast-4gpu.phases]]
+name = "external-timeout"
+layout = "distributed"
+nodes = 1
+minutes = 1
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_external_timeout"]
+[[suites.fail-fast-4gpu.phases]]
+name = "success-after"
+layout = "distributed"
+nodes = 1
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_success.py"]
+
+[suites.fail-fast-8gpu]
+job_minutes = 28
+build_minutes = 8
+[[suites.fail-fast-8gpu.phases]]
+name = "success-before"
+layout = "distributed"
+nodes = 2
+minutes = 3
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_success.py"]
+[[suites.fail-fast-8gpu.phases]]
+name = "python_call"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_call"]
+[[suites.fail-fast-8gpu.phases]]
+name = "python_setup"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_setup"]
+[[suites.fail-fast-8gpu.phases]]
+name = "python_teardown"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_python_teardown"]
+[[suites.fail-fast-8gpu.phases]]
+name = "application_context"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_application_context"]
+[[suites.fail-fast-8gpu.phases]]
+name = "callback"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_callback"]
+[[suites.fail-fast-8gpu.phases]]
+name = "callback-worker"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_callback_worker"]
+[[suites.fail-fast-8gpu.phases]]
+name = "external-timeout"
+layout = "distributed"
+nodes = 2
+minutes = 1
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_failures.py::test_external_timeout"]
+[[suites.fail-fast-8gpu.phases]]
+name = "success-after"
+layout = "distributed"
+nodes = 2
+minutes = 2
+pytestargs = ["-o", "addopts=", "--jax-fixes", "-s", "-v", "--tb=short", "failfast_probes/test_success.py"]
+

@@ -336,3 +336,56 @@ srun python multi_gpu.py
 ```
 
 Of course, the setup may vary notably, depending on your cluster.
+
+## Opt-in fatal error handling
+
+`--kill-on-bad-exit=1` tells `srun` to terminate peer tasks when a rank **exits
+nonzero**. A caught Python exception, or a process stuck in JAX shutdown, is not
+an exit. For a distributed application where an escaping exception is fatal:
+
+```python
+import jax
+from jztree.distributed import configure_distributed_fail_fast, fatal_distributed_errors
+
+with fatal_distributed_errors(failure_dir="existing-log-directory"):
+    configure_distributed_fail_fast()
+    jax.distributed.initialize()
+    result = run_tree_analysis()
+    jax.block_until_ready(result)
+```
+
+Launch all ranks using `srun --kill-on-bad-exit=1 ...`. The context writes the
+traceback to stderr and optionally a `fatal-PID-UUID.json` record, then exits this
+rank with status 1 using `os._exit`. It deliberately bypasses finalizers and
+`atexit` handlers; cleanup must not depend on another rank reaching a collective.
+Checkpoint important results during normal execution. The context does not
+install global exception handlers or change low-level tree kernels. Exceptions
+caught inside the context remain recoverable; successful execution is unchanged.
+Asynchronous device errors must be synchronized inside the context.
+
+For this repository's pytest suite, explicitly add `--distributed-fail-fast`.
+This also handles pytest-caught setup, call, teardown and collection failures.
+Expected failures and skips are not fatal. Failure records go beside the requested
+JUnit XML; final JUnit XML may be absent because pytest teardown is bypassed.
+Missing peer reports must be marked incomplete, not successful. The plugin uses
+public pytest hooks rather than manually finalizing pytest's internal XML writer.
+
+Neither approach can handle a runtime that never returns an exception to Python,
+and reporting to a blocked filesystem can also hang. Always retain an external
+step/job timeout. This feature requires a peer-terminating launcher; it does not
+send signals to other ranks itself. JAX heartbeat timeouts alone do not establish
+that a live but blocked process has failed.
+
+The deliberately failing probes in `checks/failfast_probes` are excluded from
+default test discovery. Selecting that directory explicitly enables fail-fast
+mode. Named suites `fail-fast-4gpu` and `fail-fast-8gpu` run scientific success
+checks, isolated one-rank failures, and an intentional external-timeout probe.
+They are diagnostic suites and are expected to contain failed/timed-out phases.
+
+`configure_distributed_fail_fast()` explicitly disables JAX's cooperative
+preemption service before initialization. Otherwise that service can intercept
+Slurm's SIGTERM and leave peers waiting for heartbeat failure. This policy trades
+cooperative preemption/checkpoint notifications for prompt launcher termination;
+use it only for jobs where fatal termination is intended. Calling it after
+distributed initialization is an error. The pytest option applies this policy
+before initialization; default pytest and library execution do not.
