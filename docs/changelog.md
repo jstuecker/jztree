@@ -1,13 +1,43 @@
 # Changelog
 
-## Unreleased
+## Version 1.2.0 (unreleased)
 
-* Update cosmological test and benchmark inputs to DISCO-FM’s functional API.
-  Preserve live counts and padding when passing distributed simulations to FoF,
-  and convert DISCO-FM masses to Msun/h.
+### Features and performance
 
-* Use local sorting and tree construction for one-device shard maps, avoiding
-  unnecessary redistribution, domain adjustment and particle padding requirements.
+* Use fitted bounding boxes instead of Morton-node bounds, improving speed in
+  most cases and making tree searches less prone to edge cases.
+* Allocate only requested kNN outputs. Request all radii, all indices, or only
+  the kth neighbour using `rmax`, `imax`, or `rmax_imax`; the default is unchanged.
+* Provide consistent JIT and shard-map compilation helpers, keyword-only
+  shard-map arguments, isolated configuration defaults and readable `cfg.print()` output.
+* Use local sorting and tree construction for single-device shard maps.
+
+### Fixes and compatibility
+
+* Fix periodic differentiable kNN distances while keeping neighbour selection fixed.
+* Preserve FoF links involving wide source nodes and handle coincident particles
+  with index-based topology tie-breaking.
+* Include `jztree_utils` in non-editable wheels.
+* Add opt-in JAX GPU communication workarounds, applied before backend initialization.
+* Respect explicit CUDA architecture settings and use the native GPU by default.
+* Update cosmological checks to DISCO-FM's functional API and preserve distributed
+  particle counts and padding.
+
+Configuration fields now distinguish static compilation choices from runtime
+values. Use the supplied compilation helpers; do not rely on whole-config hashing.
+
+### Performance comparison
+
+Morton nodes (old, dashed) versus bounding boxes (new, solid), using identical
+inputs on one A100. kNN uses k=16; FoF includes catalogue construction for a
+cosmological distribution with linking length 0.2 times the mean particle spacing.
+Curves show mean runtime and one standard deviation over ten synchronized calls,
+excluding compilation, warm-up and input generation. The kNN measurements use
+our `jax-fixes` baseline, before the subsequent interface changes.
+
+![kNN performance](./_static/knn-bbox.png)
+
+![Cosmological FoF performance](./_static/fof-bbox.png)
 
 ## Version 1.1.0
 
