@@ -35,8 +35,9 @@ Morton nodes (old, dashed) versus bounding boxes (new, solid), using identical
 inputs on one A100. kNN uses k=16; FoF includes catalogue construction for a
 cosmological distribution with linking length 0.2 times the mean particle spacing.
 Curves show mean runtime and one standard deviation over ten synchronized calls,
-excluding compilation, warm-up and input generation. The kNN measurements use
-our `jax-fixes` baseline, before the subsequent interface changes.
+excluding compilation, warm-up and input generation. Measurements use our `jax-fixes` baseline, before the subsequent interface
+changes; the new FoF curve was remeasured after restoring input-dtype catalogue
+accumulation.
 
 ![kNN performance](./_static/knn-bbox.png)
 
