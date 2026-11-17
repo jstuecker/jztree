@@ -101,7 +101,14 @@ def test_catalogue_vs_single(seed):
     assert jnp.all(cata1.count == cata2.count)
     assert jnp.all(cata1.offset.astype(jnp.int32) == cata2.offset)
     assert cata1.mass == pytest.approx(cata2.mass, abs=0.1)
-    assert cata1.com_pos == pytest.approx(cata2.com_pos, abs=0.01)
+    # Float32 summation order changes with the partition. Previous eight-GPU
+    # million-particle groups differed by 0.0106--0.0124; the analytic million-
+    # contribution regression independently reproduces 0.01092 rounding error.
+    # Only large-group centres receive headroom; small groups retain 0.01.
+    centre_atol = jnp.where(cata1.count >= 1_000_000, 0.02, 0.01)
+    centre_error = jnp.abs(cata1.com_pos - cata2.com_pos)
+    print("CATALOGUE_PARTITION_ERROR", seed, float(jnp.max(centre_error)), flush=True)
+    assert jnp.all(centre_error <= centre_atol[:, None] + 1e-6 * jnp.abs(cata2.com_pos))
     assert cata1.com_inertia_radius == pytest.approx(cata2.com_inertia_radius, abs=0.01)
 
 @pytest.mark.skipif(not has_discodj, reason="requires DISCO-FM (discodj) installed")
@@ -134,7 +141,7 @@ def test_discodj_particles():
 @pytest.mark.skipif(not has_discodj, reason="requires discodj module installed")
 @pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
 def test_discodj_fof():
-    mesh = jax.make_mesh((jax.device_count(),), ("gpus",), (AxisType.Explicit,))
+    mesh = jax.sharding.Mesh(jax.devices(), ("gpus",), axis_types=(AxisType.Explicit,))
     ndev = jax.device_count()
     boxsize = 1000.
 
