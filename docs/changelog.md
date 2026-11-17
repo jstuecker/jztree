@@ -17,6 +17,9 @@
 * Fix periodic differentiable kNN distances while keeping neighbour selection fixed.
 * Preserve FoF links involving wide source nodes and handle coincident particles
   with index-based topology tie-breaking.
+* Preserve the input dtype in FoF catalogue accumulation; large float32 groups
+  can show summation-order differences between device partitions.
+* Support explicit multi-slice device meshes in the DISCO-FM particle helper.
 * Include `jztree_utils` in non-editable wheels.
 * Add opt-in JAX GPU communication workarounds, applied before backend initialization.
 * Respect explicit CUDA architecture settings and use the native GPU by default.

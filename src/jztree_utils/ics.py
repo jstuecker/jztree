@@ -107,7 +107,10 @@ def multi_gpu_dj_sim(boxsize=1000., num_per_device=512**3) -> ParticleData:
 
     ndev = jax.device_count()
     nres = int((np.cbrt(num_per_device * ndev) // ndev) * ndev)
-    mesh = jax.make_mesh((ndev,), ("gpus",), axis_types=(jax.sharding.AxisType.Explicit,))
+    # Preserve global device order on single- and multi-slice systems.
+    # Automatic topology inference in jax.make_mesh rejects multi-slice GPUs.
+    mesh = jax.sharding.Mesh(jax.devices(), ("gpus",),
+                             axis_types=(jax.sharding.AxisType.Explicit,))
 
     def run():
         # DISCO-FM stores masses in 1e10 Msun/h; these helpers use Msun/h.
