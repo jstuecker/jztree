@@ -1,6 +1,6 @@
 // This file was automatically generated
-// You can modify it, but I recommend automatically regenerating this code whenever you adapt 
-// one of the kernels. The FFI Bindings are very tedious in jax and they involve a lot of 
+// You can modify it, but I recommend automatically regenerating this code whenever you adapt
+// one of the kernels. The FFI Bindings are very tedious in jax and they involve a lot of
 // boilerplate code that is easy to mess up.
 
 #include <map>
@@ -11,8 +11,10 @@
 // A wrapper to encapsulate an FFI call
 template <typename T>
 nanobind::capsule EncapsulateFfiCall(T *fn) {
-    static_assert(std::is_invocable_r_v<XLA_FFI_Error *, T, XLA_FFI_CallFrame *>,
-                  "Encapsulated function must be and XLA FFI handler");
+    static_assert(
+        std::is_invocable_r_v<XLA_FFI_Error *, T, XLA_FFI_CallFrame *>,
+        "Encapsulated function must be and XLA FFI handler"
+    );
     return nanobind::capsule(reinterpret_cast<void *>(fn));
 }
 #include "../common/math.cuh"
@@ -28,6 +30,7 @@ using DT = ffi::DataType;
 /* ---------------------------------------------------------------------------------------------- */
 
 
+
 ffi::Error RearangeSegmentsFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer data_in,
@@ -40,10 +43,11 @@ ffi::Error RearangeSegmentsFFIHost(
     size_t block_size
 ) {
     int64_t size_seg = seg_spl_out.element_count()-1;
+
     dim3 blockDim(block_size);
     dim3 gridDim(grid_size);
     size_t smem = 0;
-    
+
     // Build a bundled argument list for cudaLaunchKernel
     void* data_in_arg = data_in.untyped_data();
     void* seg_spl_out_arg = seg_spl_out.untyped_data();
@@ -73,17 +77,19 @@ ffi::Error RearangeSegmentsFFIHost(
     if (last_error != cudaSuccess) {
         return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
     }
+
     return ffi::Error::Success();
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    RearangeSegmentsFFI, RearangeSegmentsFFIHost,
+    RearangeSegmentsFFI,
+    RearangeSegmentsFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() // data_in
-        .Arg<ffi::AnyBuffer>() // seg_spl_out
-        .Arg<ffi::AnyBuffer>() // seg_offset_in
-        .Ret<ffi::AnyBuffer>() // data_out
+        .Arg<ffi::AnyBuffer>() /* data_in */
+        .Arg<ffi::AnyBuffer>() /* seg_spl_out */
+        .Arg<ffi::AnyBuffer>() /* seg_offset_in */
+        .Ret<ffi::AnyBuffer>() /* data_out */
         .Attr<int64_t>("size")
         .Attr<int64_t>("dtype_bytes")
         .Attr<size_t>("grid_size")
@@ -96,6 +102,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 /* ---------------------------------------------------------------------------------------------- */
 
 
+
 ffi::Error MapInRangeFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer range,
@@ -104,10 +111,11 @@ ffi::Error MapInRangeFFIHost(
     ffi::Result<ffi::AnyBuffer> output,
     size_t block_size
 ) {
+
     dim3 blockDim(block_size);
     dim3 gridDim(div_ceil(input.element_count(), block_size));
     size_t smem = 0;
-    
+
     // Build a bundled argument list for cudaLaunchKernel
     void* range_arg = range.untyped_data();
     void* input_arg = input.untyped_data();
@@ -134,17 +142,19 @@ ffi::Error MapInRangeFFIHost(
     if (last_error != cudaSuccess) {
         return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
     }
+
     return ffi::Error::Success();
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    MapInRangeFFI, MapInRangeFFIHost,
+    MapInRangeFFI,
+    MapInRangeFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() // range
-        .Arg<ffi::AnyBuffer>() // input
-        .Arg<ffi::AnyBuffer>() // map
-        .Ret<ffi::AnyBuffer>() // output
+        .Arg<ffi::AnyBuffer>() /* range */
+        .Arg<ffi::AnyBuffer>() /* input */
+        .Arg<ffi::AnyBuffer>() /* map */
+        .Ret<ffi::AnyBuffer>() /* output */
         .Attr<size_t>("block_size"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );

@@ -1,6 +1,6 @@
 // This file was automatically generated
-// You can modify it, but I recommend automatically regenerating this code whenever you adapt 
-// one of the kernels. The FFI Bindings are very tedious in jax and they involve a lot of 
+// You can modify it, but I recommend automatically regenerating this code whenever you adapt
+// one of the kernels. The FFI Bindings are very tedious in jax and they involve a lot of
 // boilerplate code that is easy to mess up.
 
 #include <map>
@@ -11,8 +11,10 @@
 // A wrapper to encapsulate an FFI call
 template <typename T>
 nanobind::capsule EncapsulateFfiCall(T *fn) {
-    static_assert(std::is_invocable_r_v<XLA_FFI_Error *, T, XLA_FFI_CallFrame *>,
-                  "Encapsulated function must be and XLA FFI handler");
+    static_assert(
+        std::is_invocable_r_v<XLA_FFI_Error *, T, XLA_FFI_CallFrame *>,
+        "Encapsulated function must be and XLA FFI handler"
+    );
     return nanobind::capsule(reinterpret_cast<void *>(fn));
 }
 #include "../common/math.cuh"
@@ -28,17 +30,18 @@ using DT = ffi::DataType;
 /* ---------------------------------------------------------------------------------------------- */
 
 
-using KnnLeaf2LeafDispatchFn = std::string (*) (cudaStream_t stream,
-    const void* ilist_spl,
-    const void* ilist_isrc,
-    const void* ilist_r2,
-    const void* splT,
-    const void* xT,
-    const void* splQ,
-    const void* xQ,
-    void* knn_rad,
-    void* knn_id,
-    void* rinfo_buf,
+using KnnLeaf2LeafDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    void *knn_rad,
+    void *knn_id,
+    void *rinfo_buf,
     int k,
     float boxsize,
     size_t size_leaves_query,
@@ -48,18 +51,19 @@ using KnnLeaf2LeafDispatchFn = std::string (*) (cudaStream_t stream,
     bool kth_only,
     bool sort_ilist
 );
-template<int dim, typename tvec>
-static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
-    const void* ilist_spl,
-    const void* ilist_isrc,
-    const void* ilist_r2,
-    const void* splT,
-    const void* xT,
-    const void* splQ,
-    const void* xQ,
-    void* knn_rad,
-    void* knn_id,
-    void* rinfo_buf,
+template <int dim, typename tvec>
+static std::string KnnLeaf2LeafDispatchWrapper(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    void *knn_rad,
+    void *knn_id,
+    void *rinfo_buf,
     int k,
     float boxsize,
     size_t size_leaves_query,
@@ -69,17 +73,18 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
     bool kth_only,
     bool sort_ilist
 ) {
-    return KnnLeaf2Leaf<dim, tvec> (stream,
-        reinterpret_cast<const int*>(ilist_spl),
-        reinterpret_cast<const int*>(ilist_isrc),
-        reinterpret_cast<const float*>(ilist_r2),
-        reinterpret_cast<const int*>(splT),
-        reinterpret_cast<const Vec<dim,tvec>*>(xT),
-        reinterpret_cast<const int*>(splQ),
-        reinterpret_cast<const Vec<dim,tvec>*>(xQ),
-        reinterpret_cast<tvec*>(knn_rad),
-        reinterpret_cast<int*>(knn_id),
-        reinterpret_cast<void*>(rinfo_buf),
+    return KnnLeaf2Leaf<dim, tvec>(
+        stream,
+        reinterpret_cast<const int *>(ilist_spl),
+        reinterpret_cast<const int *>(ilist_isrc),
+        reinterpret_cast<const float *>(ilist_r2),
+        reinterpret_cast<const int *>(splT),
+        reinterpret_cast<const Vec<dim,tvec> *>(xT),
+        reinterpret_cast<const int *>(splQ),
+        reinterpret_cast<const Vec<dim,tvec> *>(xQ),
+        reinterpret_cast<tvec *>(knn_rad),
+        reinterpret_cast<int *>(knn_id),
+        reinterpret_cast<void *>(rinfo_buf),
         k,
         boxsize,
         size_leaves_query,
@@ -90,7 +95,6 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
         sort_ilist
     );
 }
-
 
 ffi::Error KnnLeaf2LeafFFIHost(
     cudaStream_t stream,
@@ -113,9 +117,9 @@ ffi::Error KnnLeaf2LeafFFIHost(
     size_t size_part_query = xQ.dimensions()[0];
     size_t size_rad = knn_rad->element_count();
     size_t size_id = knn_id->element_count();
+
     int dim = xT.dimensions()[1];
     DT tvec = xT.element_type();
-
 
     // We have template parameters, so we need to instantiate all valid templates.
     // We select a function pointer through a map with a stable, type-erased signature.
@@ -123,24 +127,42 @@ ffi::Error KnnLeaf2LeafFFIHost(
     using TFunc = KnnLeaf2LeafDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
-        { {2, DT::F32}, &KnnLeaf2LeafDispatchWrapper<2, float> },
-        { {2, DT::F64}, &KnnLeaf2LeafDispatchWrapper<2, double> },
-        { {3, DT::F32}, &KnnLeaf2LeafDispatchWrapper<3, float> },
-        { {3, DT::F64}, &KnnLeaf2LeafDispatchWrapper<3, double> },
-        { {4, DT::F32}, &KnnLeaf2LeafDispatchWrapper<4, float> },
-        { {4, DT::F64}, &KnnLeaf2LeafDispatchWrapper<4, double> },
-        { {5, DT::F32}, &KnnLeaf2LeafDispatchWrapper<5, float> },
-        { {5, DT::F64}, &KnnLeaf2LeafDispatchWrapper<5, double> },
-        { {6, DT::F32}, &KnnLeaf2LeafDispatchWrapper<6, float> },
-        { {6, DT::F64}, &KnnLeaf2LeafDispatchWrapper<6, double> },
-        { {7, DT::F32}, &KnnLeaf2LeafDispatchWrapper<7, float> },
-        { {7, DT::F64}, &KnnLeaf2LeafDispatchWrapper<7, double> },
-        { {8, DT::F32}, &KnnLeaf2LeafDispatchWrapper<8, float> },
-        { {8, DT::F64}, &KnnLeaf2LeafDispatchWrapper<8, double> },
-        { {9, DT::F32}, &KnnLeaf2LeafDispatchWrapper<9, float> },
-        { {9, DT::F64}, &KnnLeaf2LeafDispatchWrapper<9, double> },
-        { {10, DT::F32}, &KnnLeaf2LeafDispatchWrapper<10, float> },
-        { {10, DT::F64}, &KnnLeaf2LeafDispatchWrapper<10, double> }
+        {{2, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &KnnLeaf2LeafDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &KnnLeaf2LeafDispatchWrapper<10, double>}
     };
 
     const TTuple key = TTuple(dim, tvec);
@@ -148,15 +170,33 @@ ffi::Error KnnLeaf2LeafFFIHost(
     const auto it = instance_map.find(key);
     if (it == instance_map.end()) {
         return ffi::Error::Internal(
-            "\nUnsupported template parameter combination for (dim, tvec)"\
-            " in KnnLeaf2LeafFFIHost -- Only supporting:\n"\
-            "(2, float), (2, double), (3, float), (3, double), (4, float), (4, double), (5, float), (5, double), (6, float), (6, double), (7, float), (7, double), (8, float), (8, double), (9, float), (9, double), (10, float), (10, double)"
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in KnnLeaf2LeafFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
         );
     }
     KnnLeaf2LeafDispatchFn instance = it->second;
 
     // Now call our function
-    std::string result = instance(stream,
+    std::string result = instance(
+        stream,
         ilist_spl.untyped_data(),
         ilist_isrc.untyped_data(),
         ilist_r2.untyped_data(),
@@ -176,6 +216,7 @@ ffi::Error KnnLeaf2LeafFFIHost(
         kth_only,
         sort_ilist
     );
+
     // Check if the function returned an error string
     if (!result.empty()) {
         return ffi::Error::Internal(result);
@@ -185,23 +226,25 @@ ffi::Error KnnLeaf2LeafFFIHost(
     if (last_error != cudaSuccess) {
         return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
     }
+
     return ffi::Error::Success();
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    KnnLeaf2LeafFFI, KnnLeaf2LeafFFIHost,
+    KnnLeaf2LeafFFI,
+    KnnLeaf2LeafFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() // ilist_spl
-        .Arg<ffi::AnyBuffer>() // ilist_isrc
-        .Arg<ffi::AnyBuffer>() // ilist_r2
-        .Arg<ffi::AnyBuffer>() // splT
-        .Arg<ffi::AnyBuffer>() // xT
-        .Arg<ffi::AnyBuffer>() // splQ
-        .Arg<ffi::AnyBuffer>() // xQ
-        .Ret<ffi::AnyBuffer>() // knn_rad
-        .Ret<ffi::AnyBuffer>() // knn_id
-        .Ret<ffi::AnyBuffer>() // rinfo_buf
+        .Arg<ffi::AnyBuffer>() /* ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* ilist_isrc */
+        .Arg<ffi::AnyBuffer>() /* ilist_r2 */
+        .Arg<ffi::AnyBuffer>() /* splT */
+        .Arg<ffi::AnyBuffer>() /* xT */
+        .Arg<ffi::AnyBuffer>() /* splQ */
+        .Arg<ffi::AnyBuffer>() /* xQ */
+        .Ret<ffi::AnyBuffer>() /* knn_rad */
+        .Ret<ffi::AnyBuffer>() /* knn_id */
+        .Ret<ffi::AnyBuffer>() /* rinfo_buf */
         .Attr<int>("k")
         .Attr<float>("boxsize")
         .Attr<bool>("kth_only")
@@ -214,17 +257,18 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 /* ---------------------------------------------------------------------------------------------- */
 
 
-using KnnNode2NodeDispatchFn = std::string (*) (cudaStream_t stream,
-    const void* parent_ilist_spl,
-    const void* parent_ilist_ioth,
-    const void* parent_ilist_r2,
-    const void* parent_spl,
-    const void* nodes,
-    const void* nodes_npart,
-    void* node_rmax2,
-    void* node_ilist_spl,
-    void* node_ilist_ioth,
-    void* node_ilist_r2,
+using KnnNode2NodeDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_ilist_r2,
+    const void *parent_spl,
+    const void *nodes,
+    const void *nodes_npart,
+    void *node_rmax2,
+    void *node_ilist_spl,
+    void *node_ilist_ioth,
+    void *node_ilist_r2,
     int k,
     size_t blocksize_fill,
     size_t blocksize_sort,
@@ -234,18 +278,19 @@ using KnnNode2NodeDispatchFn = std::string (*) (cudaStream_t stream,
     int size_nodes,
     size_t node_ilist_size
 );
-template<int dim, typename tvec>
-static std::string KnnNode2NodeDispatchWrapper(cudaStream_t stream,
-    const void* parent_ilist_spl,
-    const void* parent_ilist_ioth,
-    const void* parent_ilist_r2,
-    const void* parent_spl,
-    const void* nodes,
-    const void* nodes_npart,
-    void* node_rmax2,
-    void* node_ilist_spl,
-    void* node_ilist_ioth,
-    void* node_ilist_r2,
+template <int dim, typename tvec>
+static std::string KnnNode2NodeDispatchWrapper(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_ilist_r2,
+    const void *parent_spl,
+    const void *nodes,
+    const void *nodes_npart,
+    void *node_rmax2,
+    void *node_ilist_spl,
+    void *node_ilist_ioth,
+    void *node_ilist_r2,
     int k,
     size_t blocksize_fill,
     size_t blocksize_sort,
@@ -255,17 +300,18 @@ static std::string KnnNode2NodeDispatchWrapper(cudaStream_t stream,
     int size_nodes,
     size_t node_ilist_size
 ) {
-    return KnnNode2Node<dim, tvec> (stream,
-        reinterpret_cast<const int32_t*>(parent_ilist_spl),
-        reinterpret_cast<const int32_t*>(parent_ilist_ioth),
-        reinterpret_cast<const float*>(parent_ilist_r2),
-        reinterpret_cast<const int32_t*>(parent_spl),
-        reinterpret_cast<const Bounds<dim,tvec>*>(nodes),
-        reinterpret_cast<const int32_t*>(nodes_npart),
-        reinterpret_cast<float*>(node_rmax2),
-        reinterpret_cast<int32_t*>(node_ilist_spl),
-        reinterpret_cast<int32_t*>(node_ilist_ioth),
-        reinterpret_cast<float*>(node_ilist_r2),
+    return KnnNode2Node<dim, tvec>(
+        stream,
+        reinterpret_cast<const int32_t *>(parent_ilist_spl),
+        reinterpret_cast<const int32_t *>(parent_ilist_ioth),
+        reinterpret_cast<const float *>(parent_ilist_r2),
+        reinterpret_cast<const int32_t *>(parent_spl),
+        reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
+        reinterpret_cast<const int32_t *>(nodes_npart),
+        reinterpret_cast<float *>(node_rmax2),
+        reinterpret_cast<int32_t *>(node_ilist_spl),
+        reinterpret_cast<int32_t *>(node_ilist_ioth),
+        reinterpret_cast<float *>(node_ilist_r2),
         k,
         blocksize_fill,
         blocksize_sort,
@@ -276,7 +322,6 @@ static std::string KnnNode2NodeDispatchWrapper(cudaStream_t stream,
         node_ilist_size
     );
 }
-
 
 ffi::Error KnnNode2NodeFFIHost(
     cudaStream_t stream,
@@ -300,8 +345,8 @@ ffi::Error KnnNode2NodeFFIHost(
     int size_parents = parent_spl.element_count() - 1;
     int size_nodes = nodes_npart.element_count();
     size_t node_ilist_size = node_ilist_ioth->element_count();
-    DT tvec = nodes.element_type();
 
+    DT tvec = nodes.element_type();
 
     // We have template parameters, so we need to instantiate all valid templates.
     // We select a function pointer through a map with a stable, type-erased signature.
@@ -309,24 +354,42 @@ ffi::Error KnnNode2NodeFFIHost(
     using TFunc = KnnNode2NodeDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
-        { {2, DT::F32}, &KnnNode2NodeDispatchWrapper<2, float> },
-        { {2, DT::F64}, &KnnNode2NodeDispatchWrapper<2, double> },
-        { {3, DT::F32}, &KnnNode2NodeDispatchWrapper<3, float> },
-        { {3, DT::F64}, &KnnNode2NodeDispatchWrapper<3, double> },
-        { {4, DT::F32}, &KnnNode2NodeDispatchWrapper<4, float> },
-        { {4, DT::F64}, &KnnNode2NodeDispatchWrapper<4, double> },
-        { {5, DT::F32}, &KnnNode2NodeDispatchWrapper<5, float> },
-        { {5, DT::F64}, &KnnNode2NodeDispatchWrapper<5, double> },
-        { {6, DT::F32}, &KnnNode2NodeDispatchWrapper<6, float> },
-        { {6, DT::F64}, &KnnNode2NodeDispatchWrapper<6, double> },
-        { {7, DT::F32}, &KnnNode2NodeDispatchWrapper<7, float> },
-        { {7, DT::F64}, &KnnNode2NodeDispatchWrapper<7, double> },
-        { {8, DT::F32}, &KnnNode2NodeDispatchWrapper<8, float> },
-        { {8, DT::F64}, &KnnNode2NodeDispatchWrapper<8, double> },
-        { {9, DT::F32}, &KnnNode2NodeDispatchWrapper<9, float> },
-        { {9, DT::F64}, &KnnNode2NodeDispatchWrapper<9, double> },
-        { {10, DT::F32}, &KnnNode2NodeDispatchWrapper<10, float> },
-        { {10, DT::F64}, &KnnNode2NodeDispatchWrapper<10, double> }
+        {{2, DT::F32},
+            &KnnNode2NodeDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &KnnNode2NodeDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &KnnNode2NodeDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &KnnNode2NodeDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &KnnNode2NodeDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &KnnNode2NodeDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &KnnNode2NodeDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &KnnNode2NodeDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &KnnNode2NodeDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &KnnNode2NodeDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &KnnNode2NodeDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &KnnNode2NodeDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &KnnNode2NodeDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &KnnNode2NodeDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &KnnNode2NodeDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &KnnNode2NodeDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &KnnNode2NodeDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &KnnNode2NodeDispatchWrapper<10, double>}
     };
 
     const TTuple key = TTuple(dim, tvec);
@@ -334,15 +397,33 @@ ffi::Error KnnNode2NodeFFIHost(
     const auto it = instance_map.find(key);
     if (it == instance_map.end()) {
         return ffi::Error::Internal(
-            "\nUnsupported template parameter combination for (dim, tvec)"\
-            " in KnnNode2NodeFFIHost -- Only supporting:\n"\
-            "(2, float), (2, double), (3, float), (3, double), (4, float), (4, double), (5, float), (5, double), (6, float), (6, double), (7, float), (7, double), (8, float), (8, double), (9, float), (9, double), (10, float), (10, double)"
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in KnnNode2NodeFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
         );
     }
     KnnNode2NodeDispatchFn instance = it->second;
 
     // Now call our function
-    std::string result = instance(stream,
+    std::string result = instance(
+        stream,
         parent_ilist_spl.untyped_data(),
         parent_ilist_ioth.untyped_data(),
         parent_ilist_r2.untyped_data(),
@@ -362,6 +443,7 @@ ffi::Error KnnNode2NodeFFIHost(
         size_nodes,
         node_ilist_size
     );
+
     // Check if the function returned an error string
     if (!result.empty()) {
         return ffi::Error::Internal(result);
@@ -371,23 +453,25 @@ ffi::Error KnnNode2NodeFFIHost(
     if (last_error != cudaSuccess) {
         return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
     }
+
     return ffi::Error::Success();
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    KnnNode2NodeFFI, KnnNode2NodeFFIHost,
+    KnnNode2NodeFFI,
+    KnnNode2NodeFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() // parent_ilist_spl
-        .Arg<ffi::AnyBuffer>() // parent_ilist_ioth
-        .Arg<ffi::AnyBuffer>() // parent_ilist_r2
-        .Arg<ffi::AnyBuffer>() // parent_spl
-        .Arg<ffi::AnyBuffer>() // nodes
-        .Arg<ffi::AnyBuffer>() // nodes_npart
-        .Ret<ffi::AnyBuffer>() // node_rmax2
-        .Ret<ffi::AnyBuffer>() // node_ilist_spl
-        .Ret<ffi::AnyBuffer>() // node_ilist_ioth
-        .Ret<ffi::AnyBuffer>() // node_ilist_r2
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_ioth */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_r2 */
+        .Arg<ffi::AnyBuffer>() /* parent_spl */
+        .Arg<ffi::AnyBuffer>() /* nodes */
+        .Arg<ffi::AnyBuffer>() /* nodes_npart */
+        .Ret<ffi::AnyBuffer>() /* node_rmax2 */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_spl */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_ioth */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_r2 */
         .Attr<int>("k")
         .Attr<size_t>("blocksize_fill")
         .Attr<size_t>("blocksize_sort")
@@ -402,6 +486,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 /* ---------------------------------------------------------------------------------------------- */
 
 
+
 ffi::Error SegmentSortFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer spl,
@@ -414,17 +499,30 @@ ffi::Error SegmentSortFFIHost(
     int32_t size_segs = spl.element_count() - 1;
     int32_t size_keys = key.element_count();
 
+
     // Now call our function
-    std::string result = SegmentSort(stream,
-        reinterpret_cast<const int32_t*>(spl.untyped_data()),
-        reinterpret_cast<const float*>(key.untyped_data()),
-        reinterpret_cast<const int32_t*>(val.untyped_data()),
-        reinterpret_cast<float*>(key_out->untyped_data()),
-        reinterpret_cast<int32_t*>(val_out->untyped_data()),
+    std::string result = SegmentSort(
+        stream,
+        reinterpret_cast<const int32_t *>(
+            spl.untyped_data()
+        ),
+        reinterpret_cast<const float *>(
+            key.untyped_data()
+        ),
+        reinterpret_cast<const int32_t *>(
+            val.untyped_data()
+        ),
+        reinterpret_cast<float *>(
+            key_out->untyped_data()
+        ),
+        reinterpret_cast<int32_t *>(
+            val_out->untyped_data()
+        ),
         size_segs,
         size_keys,
         smem_size
     );
+
     // Check if the function returned an error string
     if (!result.empty()) {
         return ffi::Error::Internal(result);
@@ -434,18 +532,20 @@ ffi::Error SegmentSortFFIHost(
     if (last_error != cudaSuccess) {
         return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
     }
+
     return ffi::Error::Success();
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    SegmentSortFFI, SegmentSortFFIHost,
+    SegmentSortFFI,
+    SegmentSortFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
-        .Arg<ffi::AnyBuffer>() // spl
-        .Arg<ffi::AnyBuffer>() // key
-        .Arg<ffi::AnyBuffer>() // val
-        .Ret<ffi::AnyBuffer>() // key_out
-        .Ret<ffi::AnyBuffer>() // val_out
+        .Arg<ffi::AnyBuffer>() /* spl */
+        .Arg<ffi::AnyBuffer>() /* key */
+        .Arg<ffi::AnyBuffer>() /* val */
+        .Ret<ffi::AnyBuffer>() /* key_out */
+        .Ret<ffi::AnyBuffer>() /* val_out */
         .Attr<size_t>("smem_size"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );
