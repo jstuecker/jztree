@@ -41,7 +41,7 @@ def bench_knn_steps(jax_bench, pos):
 def bench_knn_sort_ilist(jax_bench, pos, k):
     """A/B comparison: interaction lists sorted by distance (searches stop at the first far
     interaction) versus kept in insertion order (all interactions are checked)."""
-    jb = jax_bench(jit_rounds=20, jit_warmup=5)
+    jb = jax_bench(jit_rounds=20, jit_warmup=20)  # longer warmup: laptop GPUs clock down while compiling
 
     posz, _ = jz.tree.zsort.jit(pos)
     for sort_ilist in (True, False):
