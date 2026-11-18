@@ -276,7 +276,7 @@ def test_knn_drad(boxsize):
 @pytest.mark.skip_in_quick
 @pytest.mark.parametrize("k", [1, 16, 33, 65])
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
-@jax.experimental.enable_x64()
+@jax.enable_x64()
 def test_knn_output_selection(k, dtype):
     # Duplicates also exercise equal-distance continuation across the 32-neighbour passes.
     pos = get_pos(N=128, duplicate=True, dtype=dtype)
