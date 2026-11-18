@@ -202,7 +202,10 @@ struct RminInfo {
     int nskip_equals;
 };
 
-template <int kmax, int dim, typename tvec>
+// MultiPass: compile the skip logic for continuing a previous pass (rmin_info) only where it
+// is needed. Keeping it as a runtime branch in the inner loop slows the single pass
+// (k <= 32) by ~1.3-1.5x on a GTX 1070.
+template <int kmax, int dim, typename tvec, bool MultiPass>
 __global__ void KnnLeaf2LeafKernel(
     ConstInteractionList ilist,
     const int* splT,            // leaf-ranges in A
@@ -221,7 +224,7 @@ __global__ void KnnLeaf2LeafKernel(
     int iqstart = splQ[ileafQ], iqend = splQ[ileafQ + 1];
     int max_part_smem = blockDim.x;
 
-    bool use_rmin = rmin_info != nullptr;
+    constexpr bool use_rmin = MultiPass;
     RminInfo<tvec> rinfo;
 
     for(int qoff=iqstart; qoff < iqend; qoff+=blockDim.x) {
@@ -348,20 +351,27 @@ std::string KnnLeaf2Leaf(
         cudaMemsetAsync(rmin_info, 0, size_part_query * sizeof(RminInfo<tvec>), stream);
     }
 
-    for(int koffset=0; koffset < k; koffset += kmax) {
-        int knext = min(k-koffset, kmax);
-        if(knext <= 8)
-            KnnLeaf2LeafKernel<8,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
-            );
-        else if(knext <= 16)
-            KnnLeaf2LeafKernel<16,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
-            );
-        else
-            KnnLeaf2LeafKernel<kmax,dim,tvec><<<size_leaves_query, block_size, smem_size, stream>>>(
-                ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
-            );
+    auto launch = [&](auto kernel, int koffset) {
+        kernel<<<size_leaves_query, block_size, smem_size, stream>>>(
+            ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
+        );
+    };
+    if(k <= 8)
+        launch(KnnLeaf2LeafKernel<8,dim,tvec,false>, 0);
+    else if(k <= 16)
+        launch(KnnLeaf2LeafKernel<16,dim,tvec,false>, 0);
+    else if(k <= kmax)
+        launch(KnnLeaf2LeafKernel<kmax,dim,tvec,false>, 0);
+    else {
+        for(int koffset=0; koffset < k; koffset += kmax) {
+            int knext = min(k-koffset, kmax);
+            if(knext <= 8)
+                launch(KnnLeaf2LeafKernel<8,dim,tvec,true>, koffset);
+            else if(knext <= 16)
+                launch(KnnLeaf2LeafKernel<16,dim,tvec,true>, koffset);
+            else
+                launch(KnnLeaf2LeafKernel<kmax,dim,tvec,true>, koffset);
+        }
     }
     
     return std::string();
