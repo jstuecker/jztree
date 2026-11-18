@@ -27,10 +27,13 @@ jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA
 #                                             FFI Calls                                            #
 # ------------------------------------------------------------------------------------------------ #
 
-@jitable(static_argnames=('k', 'boxsize', 'return_rad', 'return_idx', 'kth_only'))
+@jitable(static_argnames=('k', 'boxsize', 'return_rad', 'return_idx', 'kth_only', 'sort_ilist'))
 def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, boxsize=0.,
-                   return_rad=True, return_idx=True, kth_only=False):
+                   return_rad=True, return_idx=True, kth_only=False, sort_ilist=True):
     """Finds the k nearest neighbors of xfind in the z-sorted positions xzsort
+
+    sort_ilist must match the setting used to build the interaction list: if it is sorted by
+    distance, the search stops at the first interaction beyond the current kth radius.
     """
     if xQ is None: xQ = xT
     if splQ is None: splQ = splT
@@ -62,17 +65,18 @@ def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, b
 
     rnn, inn = jax.ffi.ffi_call("KnnLeaf2Leaf", outputs)(
         ilist_ispl, ilist_isrc, ilist.rad2, splT, xT, splQ, xQ,
-        boxsize=np.float32(boxsize), k=np.int32(k), kth_only=kth_only
+        boxsize=np.float32(boxsize), k=np.int32(k), kth_only=kth_only, sort_ilist=sort_ilist
     )[0:2]
     return rnn, inn
 
-@jitable(static_argnames=('k', 'boxsize'))
+@jitable(static_argnames=('k', 'boxsize', 'sort_ilist'))
 def _knn_node2node_ilist(
         ilist: InteractionList,
         spl_parent: jax.Array,
         node_data: KnnNodeData,
         k: int = 32,
-        boxsize: float = 0.) -> InteractionList:
+        boxsize: float = 0.,
+        sort_ilist: bool = True) -> InteractionList:
     boxsize = 0. if boxsize is None else boxsize
 
     dtype = node_data.bounds.dtype
@@ -98,7 +102,8 @@ def _knn_node2node_ilist(
     radii, ispl, il, ilr2 = jax.ffi.ffi_call("KnnNode2Node", outputs)(
         ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_data.bounds, nodes_npart,
         k=np.int32(k), blocksize_fill=np.uint64(32), blocksize_sort=np.uint64(64),
-        boxsize=np.float32(boxsize), dim=np.int32(node_data.bounds.shape[-1] // 2)
+        boxsize=np.float32(boxsize), sort_ilist=sort_ilist,
+        dim=np.int32(node_data.bounds.shape[-1] // 2)
     )
 
     # Mark as varying per process if input is varying
@@ -139,9 +144,10 @@ def _segment_sort(spl, key, val, smem_size=512):
 #                                          Dual Tree Walk                                          #
 # ------------------------------------------------------------------------------------------------ #
 
-@jitable(static_argnames=('k', 'boxsize', 'alloc_fac_ilist', 'return_counts'), smap={'in_specs': (P(-1), None, None, None, None), 'static_argnames': ('k', 'boxsize', 'alloc_fac_ilist', 'return_counts')})
+@jitable(static_argnames=('k', 'boxsize', 'alloc_fac_ilist', 'return_counts', 'sort_ilist'), smap={'in_specs': (P(-1), None, None, None, None, None), 'static_argnames': ('k', 'boxsize', 'alloc_fac_ilist', 'return_counts', 'sort_ilist')})
 def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
-                   alloc_fac_ilist: float = 32., return_counts: bool = False) -> InteractionList | tuple[InteractionList, jax.Array]:
+                   alloc_fac_ilist: float = 32., return_counts: bool = False,
+                   sort_ilist: bool = True) -> InteractionList | tuple[InteractionList, jax.Array]:
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
@@ -186,7 +192,8 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
             )
             stats_callback("allocation", AllocStats.record_filled_nodes_interaction, dev_spl[-1], size)
 
-        ilist = _knn_node2node_ilist(ilist, parent_spl, node_data, k=k, boxsize=boxsize)
+        ilist = _knn_node2node_ilist(ilist, parent_spl, node_data, k=k, boxsize=boxsize,
+                                     sort_ilist=sort_ilist)
 
         if in_smap:
             # simplify interaction list to remove unused remotes
@@ -308,7 +315,8 @@ def knn(
     origin_cts = jax.lax.all_gather(num_origin, axis_name=axis_name)
 
     # Build Leaf-leaf interaction list through dual tree walk
-    ilist = _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist)
+    ilist = _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
+                           sort_ilist=cfg.sort_ilist)
 
     # Request particle data for interactions
     spl = th.splits_leaf_to_part(ptype=0)
@@ -333,7 +341,8 @@ def knn(
     rnnz, innz = _knn_leaf2leaf(
         ilist, spl, jax.lax.stop_gradient(get_pos(partz_req)),
         k=k, boxsize=boxsize, splQ=spl_q, xQ=jax.lax.stop_gradient(get_pos(partz_q)),
-        return_rad=return_rad, return_idx=return_idx, kth_only=kth_only
+        return_rad=return_rad, return_idx=return_idx, kth_only=kth_only,
+        sort_ilist=cfg.sort_ilist
     )
     
     # Infer requested result data

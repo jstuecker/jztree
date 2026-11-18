@@ -104,7 +104,8 @@ def test_query():
 @pytest.mark.parametrize("boxsize", [None, 1.0])
 @pytest.mark.parametrize("query_n", [None, 32], ids=["self", "part_query"])
 @pytest.mark.parametrize("k", [8, 64, 117])
-def test_lattice_ties(k, query_n, boxsize):
+@pytest.mark.parametrize("sort_ilist", [True, False], ids=["sorted", "unsorted"])
+def test_lattice_ties(k, query_n, boxsize, sort_ilist):
     # Dyadic coordinates give exact float32 distance ties. k > 32 also tests
     # ties spanning multiple passes of KnnLeaf2LeafKernel.
     def lattice(n):
@@ -118,6 +119,7 @@ def test_lattice_ties(k, query_n, boxsize):
     radii, indices = jz.knn.knn(
         jnp.asarray(pos), k=k, boxsize=boxsize,
         part_query=None if pos_query is None else jnp.asarray(pos_query),
+        cfg=KNNConfig(sort_ilist=sort_ilist),
     )
     radii, indices = np.asarray(radii), np.asarray(indices)
 
@@ -144,6 +146,22 @@ def test_lattice_ties(k, query_n, boxsize):
     strictly_closer = distances < reference_radii[:, -1:]
     assert np.all(selected | ~strictly_closer), \
         "All neighbours strictly inside the k-th radius must be returned"
+
+@pytest.mark.parametrize("boxsize", [None, 1.0])
+@pytest.mark.parametrize("k", [8, 32, 64])
+def test_unsorted_ilist(k, boxsize):
+    # Without sorting the interaction lists, searches cannot stop early, but must find the
+    # same neighbours (up to the choice among equal distances).
+    pos = get_pos(N=1024*64)
+    rnn, inn = jz.knn.knn(pos, k=k, boxsize=boxsize)
+    rnn_u, inn_u = jz.knn.knn(pos, k=k, boxsize=boxsize, cfg=KNNConfig(sort_ilist=False))
+    np.testing.assert_array_equal(np.asarray(rnn_u), np.asarray(rnn))
+    distinct = np.asarray(rnn[:, 1:] != rnn[:, :-1])
+    distinct = np.concatenate([distinct[:, :1], distinct[:, :-1] & distinct[:, 1:], distinct[:, -1:]], axis=1)
+    np.testing.assert_array_equal(np.asarray(inn_u)[distinct], np.asarray(inn)[distinct])
+
+    rnn_ref, _ = cKDTree(np.asarray(pos), boxsize=boxsize).query(np.asarray(pos), k=k)
+    np.testing.assert_allclose(np.asarray(rnn_u), rnn_ref, rtol=1e-5, atol=1e-7)
 
 def test_io_order():
     # tests (and demonstrates) the different output/input ordering options

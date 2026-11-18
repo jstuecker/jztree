@@ -3,6 +3,7 @@
 
 #include <cub/cub.cuh>
 #include <math_constants.h>
+#include <type_traits>
 
 #include "common/data.cuh"
 #include "common/math.cuh"
@@ -218,7 +219,8 @@ __global__ void KnnLeaf2LeafKernel(
     int koffset,                // point where we start filling the output
     bool kth_only,              // write only the kth neighbour
     int ksize,                  // total k we want to fill in (possibly) multiple passes
-    float boxsize               // if > 0, use for periodic wrapping
+    float boxsize,              // if > 0, use for periodic wrapping
+    bool sorted_ilist           // interactions sorted by distance: stop at the first far one
 ) {
     int ileafQ = blockIdx.x;
     int iqstart = splQ[ileafQ], iqend = splQ[ileafQ + 1];
@@ -246,47 +248,57 @@ __global__ void KnnLeaf2LeafKernel(
             ilist.isrc, ilist.rad2, ilist.spl[ileafQ], ilist.spl[ileafQ + 1]
         );
 
-        while(!pf_ilist.finished()) {
-            Pair<int,float> interaction = pf_ilist.next();
-            int ileafT = interaction.first;
-            float r2T = interaction.second;
+        // The traversal is instantiated for sorted and unsorted interaction lists inside this
+        // kernel (no extra kernel templates); the sorted path has no additional branch.
+        auto traverse = [&](auto sorted_tag) {
+            constexpr bool Sorted = decltype(sorted_tag)::value;
+            while(!pf_ilist.finished()) {
+                Pair<int,float> interaction = pf_ilist.next();
+                int ileafT = interaction.first;
+                float r2T = interaction.second;
 
-            // r2T are the lower leaf-leaf distances and the interactions are sorted by these rmax2
-            // Once we encounter an interaction that is farther away than any of the current nearest 
-            // neighbors, we can skip all subsequent interactions. Since the interaction lists are 
-            // build on worst case assumptions, this saves a lot of time in practice!
-            bool any_accept = syncthreads_or(r2T <= nearestK.max_r2() * (1.0f + 1e-6f));
-            if(!any_accept) break;
-
-            /* Now load the leaf */
-            int ipartTstart = splT[ileafT];
-            int ipartTend = splT[ileafT + 1];
-            for(int ioff = ipartTstart; ioff < ipartTend; ioff += max_part_smem) {
-                int nload = min(max_part_smem, ipartTend - ioff);
-                for(int i = threadIdx.x; i < nload; i += blockDim.x)
-                    particles[i] = {xT[ioff + i], ioff + i};
-                __syncthreads();
-
-                // Now search for the nearest neighbors in A
-                for (int j = 0; j < nload; j++) {
-                    PosId<dim,tvec> p = particles[j];
-                    tvec r2 = distance_squared<dim,tvec>(p.pos, posQ, boxsize);
-
-                    if(!use_rmin || (r2 > rinfo.rmin2)) {
-                        nearestK.consider(r2, p.id);
-                    }
-                    else if(r2 == rinfo.rmin2) {
-                        if(remaining_equals > 0)
-                            remaining_equals -= 1;
-                        else
-                            nearestK.consider(r2, p.id);
-                    }
+                // r2T are the lower leaf-leaf distances and the interactions are sorted by these rmax2
+                // Once we encounter an interaction that is farther away than any of the current nearest 
+                // neighbors, we can skip all subsequent interactions. Since the interaction lists are 
+                // build on worst case assumptions, this saves a lot of time in practice!
+                bool any_accept = syncthreads_or(r2T <= nearestK.max_r2() * (1.0f + 1e-6f));
+                if(!any_accept) {
+                    if constexpr(Sorted) break;
+                    else continue; // unsorted: later interactions may still be closer
                 }
 
-                __syncthreads();
+                /* Now load the leaf */
+                int ipartTstart = splT[ileafT];
+                int ipartTend = splT[ileafT + 1];
+                for(int ioff = ipartTstart; ioff < ipartTend; ioff += max_part_smem) {
+                    int nload = min(max_part_smem, ipartTend - ioff);
+                    for(int i = threadIdx.x; i < nload; i += blockDim.x)
+                        particles[i] = {xT[ioff + i], ioff + i};
+                    __syncthreads();
+
+                    // Now search for the nearest neighbors in A
+                    for (int j = 0; j < nload; j++) {
+                        PosId<dim,tvec> p = particles[j];
+                        tvec r2 = distance_squared<dim,tvec>(p.pos, posQ, boxsize);
+
+                        if(!use_rmin || (r2 > rinfo.rmin2)) {
+                            nearestK.consider(r2, p.id);
+                        }
+                        else if(r2 == rinfo.rmin2) {
+                            if(remaining_equals > 0)
+                                remaining_equals -= 1;
+                            else
+                                nearestK.consider(r2, p.id);
+                        }
+                    }
+
+                    __syncthreads();
+                }
             }
-        }
-        
+        };
+        if(sorted_ilist) traverse(std::true_type{});
+        else traverse(std::false_type{});
+
         if(qoff + threadIdx.x < iqend) {
             #pragma unroll
             for(size_t dk = 0; dk < kmax; dk++) {
@@ -335,7 +347,8 @@ std::string KnnLeaf2Leaf(
     size_t size_part_query,
     size_t size_rad,
     size_t size_id,
-    bool kth_only
+    bool kth_only,
+    bool sort_ilist             // interaction list was sorted by KnnNode2Node
 ) {
     int block_size = 32;
     int smem_size = block_size*sizeof(PosId<dim, tvec>);
@@ -353,7 +366,8 @@ std::string KnnLeaf2Leaf(
 
     auto launch = [&](auto kernel, int koffset) {
         kernel<<<size_leaves_query, block_size, smem_size, stream>>>(
-            ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize
+            ilist, splT, xT, splQ, xQ, knn_rad, knn_id, rmin_info, koffset, kth_only, k, boxsize,
+            sort_ilist
         );
     };
     if(k <= 8)
@@ -462,7 +476,8 @@ __global__ void KnnNode2NodeFindRmax(
     const int* nodes_npart,
     float* rmax_out,
     int k,
-    float boxsize
+    float boxsize,
+    bool sorted_ilist
 ) {
     // Finds the minimal radius at which we are guaranteed to have at least k neighbors for any
     // point inside of each node
@@ -493,7 +508,10 @@ __global__ void KnnNode2NodeFindRmax(
             float r2T = interaction.second;
 
             bool any_accept = syncthreads_or(r2T <= rmax2);
-            if(!any_accept) break;
+            if(!any_accept) {
+                if(sorted_ilist) break;
+                continue;
+            }
 
             int inodeT_start = parent_spl[parentT], inodeT_end = parent_spl[parentT + 1];
 
@@ -539,7 +557,8 @@ __global__ void KnnNode2NodeCountInsert(
     int* node_icount,
     InteractionList node_ilist,
     int nmax,
-    float boxsize
+    float boxsize,
+    bool sorted_ilist
 ) {
     // pass 0: Count node-node interactions that intersect node_rmax2
     //   in-between: calculate offsets
@@ -570,7 +589,10 @@ __global__ void KnnNode2NodeCountInsert(
             float r2T = interaction.second;
 
             bool any_accept = syncthreads_or(r2T <= rmaxQ2);
-            if(!any_accept) break;
+            if(!any_accept) {
+                if(sorted_ilist) break;
+                continue;
+            }
 
             int inodeT_start = parent_spl[parentT], inodeT_end = parent_spl[parentT + 1];
 
@@ -640,6 +662,7 @@ std::string KnnNode2Node(
     const size_t blocksize_fill,
     const size_t blocksize_sort,
     float boxsize,
+    bool sort_ilist,            // sort each node's interactions by distance (enables early exit)
     // parameters that can be infered inside ffi:
     const int size_parents,
     const int size_nodes,
@@ -654,17 +677,17 @@ std::string KnnNode2Node(
 
     if(k <= 16) {
         KnnNode2NodeFindRmax<8,dim,tvec><<<size_parents, blocksize_fill, smem_alloc_size, stream>>>(
-            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize
+            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize, sort_ilist
         );
     }
     else if(k <= 32) {
         KnnNode2NodeFindRmax<16,dim,tvec><<<size_parents, blocksize_fill, smem_alloc_size, stream>>>(
-            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize
+            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize, sort_ilist
         );
     }
     else {
         KnnNode2NodeFindRmax<32,dim,tvec><<<size_parents, blocksize_fill, smem_alloc_size, stream>>>(
-            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize
+            par_ilist, parent_spl, nodes, nodes_npart, node_rmax2, k, boxsize, sort_ilist
         );
     }
 
@@ -672,7 +695,7 @@ std::string KnnNode2Node(
     KnnNode2NodeCountInsert<0,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
         node_ilist.spl + 1, node_ilist, // output
-        node_ilist_size, boxsize    // parameters
+        node_ilist_size, boxsize, sort_ilist    // parameters
     );
 
     // Get the prefix sum with CUB
@@ -698,7 +721,7 @@ std::string KnnNode2Node(
     KnnNode2NodeCountInsert<1,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
         nullptr, node_ilist, // output
-        node_ilist_size, boxsize    // parameters
+        node_ilist_size, boxsize, sort_ilist    // parameters
     );
 
     // Now sort the interaction list segments. (This will allow early exit in the knn search)
@@ -706,11 +729,13 @@ std::string KnnNode2Node(
     // (Probably because it uses dynamic dispatches internally)
     // Since most segments are small enough to be sorted in shared memory, this adds a very
     // small overhead (~ O(2ms) for 1M particles). So it is well worth it.
-    int smem_size = 512;
-    size_t smem_bytes = smem_size * (sizeof(float) + sizeof(int32_t));
-    segmented_bitonic_sort_kv<<<size_nodes, blocksize_sort, smem_bytes, stream>>>(
-        node_ilist_r2, node_ilist_ioth, node_ilist.spl, size_nodes, smem_size
-    );
+    if(sort_ilist) {
+        int smem_size = 512;
+        size_t smem_bytes = smem_size * (sizeof(float) + sizeof(int32_t));
+        segmented_bitonic_sort_kv<<<size_nodes, blocksize_sort, smem_bytes, stream>>>(
+            node_ilist_r2, node_ilist_ioth, node_ilist.spl, size_nodes, smem_size
+        );
+    }
     
     return std::string();
 }

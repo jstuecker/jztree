@@ -45,7 +45,8 @@ using KnnLeaf2LeafDispatchFn = std::string (*) (cudaStream_t stream,
     size_t size_part_query,
     size_t size_rad,
     size_t size_id,
-    bool kth_only
+    bool kth_only,
+    bool sort_ilist
 );
 template<int dim, typename tvec>
 static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
@@ -65,7 +66,8 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
     size_t size_part_query,
     size_t size_rad,
     size_t size_id,
-    bool kth_only
+    bool kth_only,
+    bool sort_ilist
 ) {
     return KnnLeaf2Leaf<dim, tvec> (stream,
         reinterpret_cast<const int*>(ilist_spl),
@@ -84,7 +86,8 @@ static std::string KnnLeaf2LeafDispatchWrapper(cudaStream_t stream,
         size_part_query,
         size_rad,
         size_id,
-        kth_only
+        kth_only,
+        sort_ilist
     );
 }
 
@@ -103,7 +106,8 @@ ffi::Error KnnLeaf2LeafFFIHost(
     ffi::Result<ffi::AnyBuffer> rinfo_buf,
     int k,
     float boxsize,
-    bool kth_only
+    bool kth_only,
+    bool sort_ilist
 ) {
     size_t size_leaves_query = splQ.element_count() - 1;
     size_t size_part_query = xQ.dimensions()[0];
@@ -169,7 +173,8 @@ ffi::Error KnnLeaf2LeafFFIHost(
         size_part_query,
         size_rad,
         size_id,
-        kth_only
+        kth_only,
+        sort_ilist
     );
     // Check if the function returned an error string
     if (!result.empty()) {
@@ -199,7 +204,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Ret<ffi::AnyBuffer>() // rinfo_buf
         .Attr<int>("k")
         .Attr<float>("boxsize")
-        .Attr<bool>("kth_only"),
+        .Attr<bool>("kth_only")
+        .Attr<bool>("sort_ilist"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );
 
@@ -223,6 +229,7 @@ using KnnNode2NodeDispatchFn = std::string (*) (cudaStream_t stream,
     size_t blocksize_fill,
     size_t blocksize_sort,
     float boxsize,
+    bool sort_ilist,
     int size_parents,
     int size_nodes,
     size_t node_ilist_size
@@ -243,6 +250,7 @@ static std::string KnnNode2NodeDispatchWrapper(cudaStream_t stream,
     size_t blocksize_fill,
     size_t blocksize_sort,
     float boxsize,
+    bool sort_ilist,
     int size_parents,
     int size_nodes,
     size_t node_ilist_size
@@ -262,6 +270,7 @@ static std::string KnnNode2NodeDispatchWrapper(cudaStream_t stream,
         blocksize_fill,
         blocksize_sort,
         boxsize,
+        sort_ilist,
         size_parents,
         size_nodes,
         node_ilist_size
@@ -285,6 +294,7 @@ ffi::Error KnnNode2NodeFFIHost(
     size_t blocksize_fill,
     size_t blocksize_sort,
     float boxsize,
+    bool sort_ilist,
     int dim
 ) {
     int size_parents = parent_spl.element_count() - 1;
@@ -347,6 +357,7 @@ ffi::Error KnnNode2NodeFFIHost(
         blocksize_fill,
         blocksize_sort,
         boxsize,
+        sort_ilist,
         size_parents,
         size_nodes,
         node_ilist_size
@@ -381,6 +392,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Attr<size_t>("blocksize_fill")
         .Attr<size_t>("blocksize_sort")
         .Attr<float>("boxsize")
+        .Attr<bool>("sort_ilist")
         .Attr<int>("dim"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );

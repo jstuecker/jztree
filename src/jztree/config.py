@@ -56,6 +56,10 @@ class FofConfig:
 class KNNConfig:
     """Main nested config for k nearest neighbour search"""
     alloc_fac_ilist: float = static_field(default=256.)
+    # Sort each node's interaction list by distance, so that searches can stop at the first
+    # interaction beyond the current kth radius. False keeps the insertion order and only skips
+    # far interactions (same results, more work); mainly useful for A/B comparisons.
+    sort_ilist: bool = static_field(default=True)
 
     tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,

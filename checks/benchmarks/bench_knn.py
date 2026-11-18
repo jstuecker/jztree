@@ -35,6 +35,25 @@ def bench_knn_steps(jax_bench, pos):
     jb.measure(fn_jit=jz.knn.knn.jit, tag="total_z", part=posz, k=k, th=th)
     jb.measure(fn_jit=jz.knn.knn.jit, tag="total", part=pos, k=k)
 
+@pytest.mark.shrink_in_quick(keep_index=1)
+@pytest.mark.parametrize("npart", [int(1e5), int(1e6), int(3e6)])
+@pytest.mark.parametrize("k", [4, 16, 32, 64])
+def bench_knn_sort_ilist(jax_bench, pos, k):
+    """A/B comparison: interaction lists sorted by distance (searches stop at the first far
+    interaction) versus kept in insertion order (all interactions are checked)."""
+    jb = jax_bench(jit_rounds=20, jit_warmup=5)
+
+    posz, _ = jz.tree.zsort.jit(pos)
+    for sort_ilist in (True, False):
+        cfg = jz.config.KNNConfig(sort_ilist=sort_ilist)
+        name = "sorted" if sort_ilist else "unsorted"
+        th = jz.tree.build_tree_hierarchy.jit(posz, cfg_tree=cfg.tree)
+        ilist = jb.measure(fn_jit=jz.knn._knn_dual_walk.jit, tag=f"treewalk_{name}",
+                           th=th, k=k, alloc_fac_ilist=cfg.alloc_fac_ilist, sort_ilist=sort_ilist)[1]
+        jb.measure(fn_jit=jz.knn._knn_leaf2leaf.jit, tag=f"leaf2leaf_{name}", ilist=ilist,
+                   splT=th.splits_leaf_to_part(), xT=posz, k=k, sort_ilist=sort_ilist)
+        jb.measure(fn_jit=jz.knn.knn.jit, tag=f"total_{name}", part=pos, k=k, cfg=cfg)
+
 @pytest.mark.shrink_in_quick(keep_index=5)
 @pytest.mark.parametrize("k", [2,8,12,23,32,64,128,220])
 def bench_knn_k(jax_bench, pos, k):
