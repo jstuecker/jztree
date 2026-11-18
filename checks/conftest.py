@@ -17,6 +17,8 @@ import os
 # ------------------------------------------------------------------------------------------------ #
 
 def pytest_addoption(parser):
+    parser.addoption("--run-cosmo-fof-validation", action="store_true",
+                     help="Run the 512^3 multi-host one-versus-eight GPU FoF membership test")
     parser.addoption("--camels", action="store_true",
                      help="Run optional FoF validation using the CAMELS snapshot and hfof")
     parser.addoption("--jax-fixes", action="store_true",

@@ -167,3 +167,120 @@ def test_discodj_fof():
     print(cata.mass[0:20])
 
     assert (jnp.max(cata.mass) >= 1e15) & (jnp.max(cata.mass) <= 1e17)
+
+
+@pytest.mark.skip_in_quick
+def test_cosmo_fof_partition(request):
+    """Opt in with --run-cosmo-fof-validation on eight GPUs across processes.
+
+    E.g. two nodes with four GPU tasks each, running this test on every rank.
+    Generate one realization, replicate the distributed result, then compare
+    against a local one-GPU reference on every process. Replication is deliberate
+    here: each reference GPU needs memory for all 512^3 particles and its tree.
+    For development, temporarily reduce ngrid below (keep a multiple of eight).
+    A skip is not a completed validation; look for COSMO_FOF_RESULT agreement=True.
+    """
+    if not request.config.getoption("--run-cosmo-fof-validation"):
+        pytest.skip("Opt in with --run-cosmo-fof-validation; comparison NOT RUN")
+    if not has_discodj:
+        pytest.skip("Requires DISCO-FM (discodj); comparison NOT RUN")
+    if (jax.device_count() != 8 or jax.process_count() < 2
+            or any(d.platform != "gpu" for d in jax.devices())):
+        pytest.skip("Requires eight GPUs across multiple processes; comparison NOT RUN")
+
+    from jztree.fof import fof_is_superset
+    from discodj.config import SimConfig
+    import gc
+
+    ngrid, boxsize, n_steps = 512, 1000., 16
+    n = ngrid**3
+    rlink = 0.2 * boxsize / np.cbrt(n)
+    mesh8 = jax.sharding.Mesh(jax.devices(), ("gpus",), axis_types=(AxisType.Explicit,))
+    mesh1 = jax.sharding.Mesh([jax.local_devices()[0]], ("gpus",),
+                              axis_types=(AxisType.Explicit,))
+    replicated = NamedSharding(mesh8, P())
+    local = NamedSharding(mesh1, P())
+    cfg = FofConfig()
+    cfg.tree.alloc_fac_nodes = 1.2
+    print(f"COSMO_FOF_CONFIG ngrid={ngrid} seed=0 boxsize={boxsize} "
+          f"a_ini=0.02 a_end=1 lpt_order=1 PM_res={ngrid} assignment=FFI "
+          f"steps={n_steps} stepper=bullfrog simulation_padding=0.25 "
+          f"cosmology={SimConfig().cosmology!r} fof={cfg!r}", flush=True)
+
+    def simulate():
+        sim = ics.discodj_sim(ngrid, boxsize, n_steps)
+        num = sim.num if sim.num is not None else jnp.int32(n // 8)
+        counts = jax.lax.all_gather(num, "gpus")
+        rank = jax.lax.axis_index("gpus")
+        offset = jnp.sum(jnp.where(jnp.arange(8) < rank, counts, 0))
+        # Only positions, counts and stable IDs escape the simulation.
+        return ParticleData(pos=sim.pos, num=num, num_total=n,
+                            id=offset + jnp.arange(sim.pos.shape[0], dtype=jnp.int32))
+
+    part = jax.block_until_ready(expanding_shard_map(simulate, mesh=mesh8, jit=True)())
+    counts = jax.device_put(part.num, replicated).addressable_shards[0].data
+    assert int(jnp.sum(counts)) == n, "Simulation particle count differs from requested N"
+    jax.clear_caches()
+    gc.collect()
+
+    def distributed(p):
+        p = pad_particles(p, n // 8 // 2)
+        return distr_fof_labels(p, rlink=rlink, boxsize=boxsize, cfg=cfg,
+                               linearize_labels=True)
+
+    result = jax.block_until_ready(expanding_shard_map(distributed, mesh=mesh8, jit=True)(part))
+    del part
+    # Collective resharding on all processes; never convert a non-addressable
+    # global array to NumPy. Select a local replica for the one-GPU calculation.
+    result = jax.device_put(result, replicated)
+    part, labels8 = jax.tree.map(
+        lambda x: jax.device_put(x.addressable_shards[0].data, local), result)
+    del result
+    assert int(jnp.sum(part.num)) == n, "Distributed FoF changed the live count"
+
+    @jax.jit
+    def compact(p, labels):
+        splits = cumsum_starting_with_zero(p.num)
+        return squeeze_particles(p), multi_to_dense(labels, splits, out_size=n)
+
+    dense, labels8 = jax.block_until_ready(compact(part, labels8))
+    del part
+
+    @jax.jit
+    def valid_particles(p):
+        occurrences = jnp.zeros(n, dtype=jnp.int32).at[p.id].add(1)
+        # Float32 periodic wrapping can round a tiny negative coordinate to L.
+        # Keep these exact positions: L and 0 are the same periodic endpoint.
+        return dict(invalid_ids=jnp.sum((p.id < 0) | (p.id >= n)),
+                    missing_ids=jnp.sum(occurrences == 0), duplicate_ids=jnp.sum(occurrences > 1),
+                    nonfinite=jnp.sum(~jnp.isfinite(p.pos)),
+                    outside_box=jnp.sum((p.pos < 0) | (p.pos > boxsize)))
+
+    integrity = {key: int(value) for key, value in valid_particles(dense).items()}
+    print(f"COSMO_FOF_INTEGRITY {integrity} "
+          f"pos_min={float(jnp.nanmin(dense.pos))} pos_max={float(jnp.nanmax(dense.pos))}", flush=True)
+    assert not any(integrity.values()), f"Invalid live particle data: {integrity}"
+    pos = dense.pos
+    del dense
+    jax.clear_caches()
+    gc.collect()
+
+    @jax.jit
+    def reference(p):
+        # These are precisely the distributed output's live positions, in the
+        # same order as labels8. No second simulation or matching by coordinates.
+        return fof_labels(p, rlink=rlink, boxsize=boxsize, cfg=cfg, output_order="input")[1]
+
+    labels1 = jax.block_until_ready(reference(pos))
+    del pos
+
+    @jax.jit
+    def equivalent(a, b):
+        return (jnp.all((a >= 0) & (a < n)) & jnp.all((b >= 0) & (b < n))
+                & fof_is_superset(a, b) & fof_is_superset(b, a))
+
+    agreement = bool(equivalent(labels1, labels8))
+    print(f"COSMO_FOF_RESULT process={jax.process_index()} devices=8 "
+          f"processes={jax.process_count()} particles={n} boxsize={boxsize} "
+          f"rlink={rlink} comparison_completed=True agreement={agreement}", flush=True)
+    assert agreement, "One- and eight-GPU FoF partitions disagree"
