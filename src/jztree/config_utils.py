@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 import re
 import subprocess
-from typing import Literal, dataclass_transform, get_args, get_origin, get_type_hints
+from typing import Any, Callable, Literal, TypeVar, dataclass_transform, get_args, get_origin, get_type_hints, overload
 from urllib.parse import quote
 
 import jax
@@ -112,6 +112,17 @@ def static_field(**kwargs):
     metadata = dict(kwargs.pop('metadata', None) or {})
     metadata['static'] = True
     return field(metadata=metadata, **kwargs)
+
+
+_T = TypeVar('_T')
+
+
+@overload
+def config_dataclass(cls: type[_T], **kwargs: Any) -> type[_T]: ...
+
+
+@overload
+def config_dataclass(cls: None = None, **kwargs: Any) -> Callable[[type[_T]], type[_T]]: ...
 
 
 @dataclass_transform(field_specifiers=(field, static_field))
