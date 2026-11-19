@@ -126,7 +126,9 @@ functions["SearchSortedZ"].grid_size_expression = "div_ceil(n_query, block_size)
 gen.generate_ffi_module_file(
     output_file = str(HERE / "generated/ffi_sort.cu"), 
     functions = functions, 
-    includes = default_includes + ["../sort.cuh"]
+    includes = default_includes + ["../sort.cuh", "nanobind/stl/string.h"],
+    # exact scratch size of PosZorderSort at trace time, sharing the sort's CUB instantiations
+    extra_defs = {"pos_zorder_sort_scratch_bytes": "&PosZorderSortScratchBytes<>"}
 )
 
 # ------------------------------------------------------------------------------------------------ #

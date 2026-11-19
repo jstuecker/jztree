@@ -2,6 +2,8 @@
 #define SEGMENT_SORT_CUH
 
 #include <cub/cub.cuh>
+#include <stdexcept>
+#include <string>
 #if !defined(CUB_VERSION) || CUB_MAJOR_VERSION < 2
 #error "CUB version 2.0.0 or higher required"
 #endif
@@ -73,6 +75,52 @@ std::string PosZorderSort(
     );
 
     return std::string();
+}
+
+// Scratch bytes of PosZorderSort for `size` positions of dimension `dim` and dtype `dtype`
+// ("float32", "float64", "int32" or "int64"), or -1 if no CUDA device is available.
+//
+// XLA allocates the scratch buffer before the program runs and the sort may run inside a CUDA
+// graph, where it must not fail, so Python asks CUB for the exact size at trace time (exported by
+// the ffi_sort module). The query runs host code only, but CUB needs a device to select its tuning
+// policy. These are templates, so that only modules that use them instantiate CUB's merge sort.
+template <int dim, typename tvec>
+int64_t PosZorderSortScratchBytesT(int64_t size) {
+    size_t bytes = 0;
+    cudaError_t err = cub::DeviceMergeSort::SortPairs<
+        Vec<dim, tvec>*, same_width_int<tvec>*, int64_t, PosLess<dim, tvec>>(
+        nullptr, bytes, nullptr, nullptr, size, PosLess<dim, tvec>()
+    );
+    if (err != cudaSuccess) {
+        cudaGetLastError(); // clear the error state
+        return -1;
+    }
+    return static_cast<int64_t>(bytes);
+}
+
+template <typename tvec>
+int64_t PosZorderSortScratchBytesDim(int dim, int64_t size) {
+    switch (dim) {
+        case 2: return PosZorderSortScratchBytesT<2, tvec>(size);
+        case 3: return PosZorderSortScratchBytesT<3, tvec>(size);
+        case 4: return PosZorderSortScratchBytesT<4, tvec>(size);
+        case 5: return PosZorderSortScratchBytesT<5, tvec>(size);
+        case 6: return PosZorderSortScratchBytesT<6, tvec>(size);
+        case 7: return PosZorderSortScratchBytesT<7, tvec>(size);
+        case 8: return PosZorderSortScratchBytesT<8, tvec>(size);
+        case 9: return PosZorderSortScratchBytesT<9, tvec>(size);
+        case 10: return PosZorderSortScratchBytesT<10, tvec>(size);
+    }
+    throw std::invalid_argument("Unsupported dimension");
+}
+
+template <int unused = 0>
+int64_t PosZorderSortScratchBytes(int64_t size, int dim, const std::string& dtype) {
+    if (dtype == "float32") return PosZorderSortScratchBytesDim<float>(dim, size);
+    if (dtype == "float64") return PosZorderSortScratchBytesDim<double>(dim, size);
+    if (dtype == "int32") return PosZorderSortScratchBytesDim<int32_t>(dim, size);
+    if (dtype == "int64") return PosZorderSortScratchBytesDim<int64_t>(dim, size);
+    throw std::invalid_argument("Unsupported dtype");
 }
 
 /* ---------------------------------------------------------------------------------------------- */

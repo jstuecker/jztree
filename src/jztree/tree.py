@@ -5,6 +5,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 from typing import Tuple, Any
 from dataclasses import replace
+from functools import lru_cache
 
 from .data import Pos, PosMass, PackedArray, TreeHierarchy, InteractionList, LevelInfo
 from .data import get_num_total, get_pos, get_num, verify_ilist, same_width_int
@@ -75,6 +76,19 @@ def _level_histogram(lvl: jax.Array, linfo: LevelInfo, weights: jax.Array | None
 # ------------------------------------------------------------------------------------------------ #
 
 
+@lru_cache
+def _zsort_scratch_bytes(n: int, dim: int, dtype: np.dtype) -> int:
+    """Scratch bytes of the z-order sort (CUB merge sort), known exactly at trace time.
+
+    The scratch buffer is allocated by XLA and the sort may run inside a CUDA graph, where it must
+    not fail, so the size is queried from CUB with the same types and CUB version as the kernel.
+    Without a CUDA device (e.g. tracing on CPU for export), a sufficient estimate is used."""
+    nbytes = ffi_sort.pos_zorder_sort_scratch_bytes(n, dim, dtype.name)
+    if nbytes < 0:
+        # keys and values plus a margin for CUB's merge partitions
+        nbytes = (n + max(1024, n // 16)) * (dim + 1) * dtype.itemsize
+    return max(int(nbytes), 1)
+
 def _zsort_impl(x: jax.Array, block_size=64):
     # assert x.dtype == jnp.float32
     assert x.ndim == 2
@@ -86,7 +100,7 @@ def _zsort_impl(x: jax.Array, block_size=64):
     outputs = (
         jax.ShapeDtypeStruct((x.shape[0],dim), x.dtype),
         jax.ShapeDtypeStruct((x.shape[0],), idtype),
-        jax.ShapeDtypeStruct((x.shape[0] + np.maximum(1024, x.shape[0]//16), dim+1), idtype)
+        jax.ShapeDtypeStruct((_zsort_scratch_bytes(x.shape[0], dim, np.dtype(x.dtype)),), jnp.uint8)
     )
     pos, ids = jax.ffi.ffi_call("PosZorderSort", outputs, vmap_method="sequential",
                                 input_output_aliases={0:0})(

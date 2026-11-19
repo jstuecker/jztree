@@ -45,7 +45,8 @@ dev = [
     "matplotlib>=3.10.6",
     "pytest-jax-bench",
     # code generation: src/jztree_cuda/generated was produced with jstuecker/jax_ffi_gen main
-    # at d2dd9a9 (newer than the 0.6.1 release on PyPI). Pin the next release once published.
+    # at c0baf2f (extra_defs; newer than the 0.6.1 release on PyPI). Pin the next release once
+    # published.
     "jax-ffi-gen",
 
     "ipykernel>=6.30.1",

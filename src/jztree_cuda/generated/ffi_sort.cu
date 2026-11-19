@@ -19,6 +19,7 @@ nanobind::capsule EncapsulateFfiCall(T *fn) {
 }
 #include "../common/math.cuh"
 #include "../sort.cuh"
+#include "nanobind/stl/string.h"
 
 namespace nb = nanobind;
 namespace ffi = xla::ffi;
@@ -442,4 +443,5 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 NB_MODULE(ffi_sort, m) {
     m.def("PosZorderSort", []() { return EncapsulateFfiCall(&PosZorderSortFFI); });
     m.def("SearchSortedZ", []() { return EncapsulateFfiCall(&SearchSortedZFFI); });
+    m.def("pos_zorder_sort_scratch_bytes", &PosZorderSortScratchBytes<>);
 }
