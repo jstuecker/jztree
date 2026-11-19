@@ -14,7 +14,8 @@ from .data import Pos, RankIdx, get_pos, get_num, get_num_total
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
 from .tools import masked_inverse
-from .jax_ext import raise_if, pcast_vma, pcast_like, tree_map_by_len
+from .jax_ext import pcast_vma, pcast_like, tree_map_by_len
+from .checks import raise_if
 from .comm import get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
 from .stats import stats_callback, AllocStats, InteractionStats
 
@@ -109,9 +110,8 @@ def _knn_node2node_ilist(
     ispl = jnp.cumsum(counts, dtype=jnp.int32)
 
     ispl = ispl + raise_if(ispl[-1] > ilist.size(),
-        "The interaction list allocation is too small. (need: {n1}, have: {n2})\n"
-        "Hint: increase alloc_fac_ilist at least by a factor of {ratio:.1f}",
-        n1=ispl[-1], n2=ilist.size(), ratio=ispl[-1]/ilist.size()
+        "The interaction list allocation is too small (need: {need}, have: {have})",
+        need=ispl[-1], have=ilist.size(), fix="alloc_fac_ilist"
     )
     il, ilr2 = jax.ffi.ffi_call("KnnNode2NodeInsert", (
         jax.ShapeDtypeStruct((ilist.size(),), jnp.int32), # ilist
@@ -175,7 +175,8 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
     # include splitting points for top-level nodes
     spl_n2n = th.ispl_n2n.append(spl, nsup+1, fill_value=spl[-1], resize=True)
     spl_n2n.ispl = spl_n2n.ispl + raise_if(spl_n2n.nfilled() > spl_n2n.size(),
-        "No space for top-level splits\nHint: Increase alloc_fac_nodes."
+        "No space for top-level splits (need: {need}, have: {have})",
+        need=spl_n2n.nfilled(), have=spl_n2n.size(), fix="alloc_fac_nodes"
     )
 
     def handle_level(i, carry):
@@ -193,8 +194,7 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
             # Request the remote node data that we need to interact with
             (node_data, ids), parent_spl, dev_spl = all_to_all_request_children(
                 ilist.dev_spl, ilist.ids, parent_spl, (node_data, jnp.arange(size, dtype=jnp.int32)),
-                axis_name=axis_name, err_hint_child="\nHint: increase alloc_fac_nodes",
-                err_hint_parent="\nHint: increase alloc_fac_nodes"
+                axis_name=axis_name, fix_parent="alloc_fac_nodes", fix_child="alloc_fac_nodes"
             )
             stats_callback("allocation", AllocStats.record_filled_nodes_interaction, dev_spl[-1], size)
 
@@ -329,8 +329,7 @@ def knn(
     if in_smap:
         (partz_req, origin_req), spl, dev_spl = all_to_all_request_children(
             ilist.dev_spl, ilist.ids, spl, (partz, origin), axis_name=axis_name,
-            err_hint_parent="\nHint: increase alloc_fac_nodes.",
-            err_hint_child="\nHint: increase padding."
+            fix_parent="alloc_fac_nodes", fix_child="padding"
         )
 
         stats_callback("allocation", AllocStats.record_filled_part_interactions,
@@ -392,8 +391,7 @@ def knn(
     if output_order == "input":
         if in_smap:
             (res, idx), dev_spl = all_to_all_with_irank(
-                origin_q.rank, (res, origin_q.idx), num=partz_q.num, axis_name=axis_name,
-                err_hint="\nThis should never fail..."
+                origin_q.rank, (res, origin_q.idx), num=partz_q.num, axis_name=axis_name
             )
         else:
             idx = origin_q.idx

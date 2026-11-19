@@ -5,7 +5,8 @@ import jax
 import jax.numpy as jnp
 from typing import Tuple, Any, TypeAlias
 
-from .jax_ext import get_rank_info, tree_map_by_len, raise_if
+from .jax_ext import get_rank_info, tree_map_by_len
+from .checks import raise_if
 from .tools import cumsum_starting_with_zero, inverse_of_splits, ragged_transpose
 from .jax_ext import empty_like, invalidate, pytree_len, leading_len
 
@@ -170,15 +171,16 @@ def shift_particles_left(x, nsend, max_send, npart):
     
     # Validate that send buffer is large enough
     npart = npart + raise_if(nsend >= max_send,
-        "Cannot fit {nsend} particles into buffer of size {max_send}!",
-        nsend=nsend, max_send=max_send
+        "Cannot fit the particles to shift into the send buffer (need: {need}, have: {have}).\n"
+        "Hint: Increase stop_coarsen for smaller top-level nodes",
+        need=nsend + 1, have=max_send
     )
 
     # Validate that particle array has enough free space
     nget = send_to_left(nsend, axis_name)
     npart = npart + raise_if(npart + nget - nsend >= pytree_len(x),
-        "Cannot shift particles: have={nhave}, get={nget}, send={nsend}, max={nmax}.",
-        nhave=npart, nget=nget, nsend=nsend, nmax=pytree_len(x)
+        "Cannot shift particles: the particle array is too small (need: {need}, have: {have})",
+        need=npart + nget - nsend + 1, have=pytree_len(x), fix="padding"
     )
 
     # Send the particles
@@ -235,7 +237,7 @@ def ragged_all_to_all_through_buf(operand, output, input_offsets, send_sizes, ou
     op = jax.lax.fori_loop(0, ncomm, comm, op)
     return _unpack_pytree(op, ospec)
 
-def all_to_all_with_splits(x, ispl, output=None, axis_name=None, verify=True, err_hint="", copy_self=True, pack_pytree=False):
+def all_to_all_with_splits(x, ispl, output=None, axis_name=None, verify=True, copy_self=True, pack_pytree=False, fix: str | None = None):
     """all_to_all communication with data-dependent communication volume
     
     We send to rank i: x[ispl[i]:ispl[i+1]] 
@@ -250,8 +252,8 @@ def all_to_all_with_splits(x, ispl, output=None, axis_name=None, verify=True, er
             If not provided, we use a copy of x filled with jnp.nan (or 0 for integers)
     verify: If True, throws an error if output buffer is too small. Otherwise out-of-range values
             will simply be discarded.
-    err_hint: If given, add a hint to the potential error message, indicating how to fix it
     copy_self: Extract self-send data and copy it directly (surprisingly this is faster)
+    fix: config field controlling the size of output, or "padding" (see jztree.checks.raise_if)
     """
     if output is None:
         output = empty_like(x)
@@ -269,8 +271,8 @@ def all_to_all_with_splits(x, ispl, output=None, axis_name=None, verify=True, er
     if verify:
         need = jnp.sum(recv_sizes)
         recv_sizes = recv_sizes + raise_if(need > out_size,
-            "The receiving buffer is too small, need={need}, have={have}" + err_hint,
-            need=need, have=out_size
+            "The receiving buffer is too small (need: {need}, have: {have})",
+            need=need, have=out_size, fix=fix
         )
 
     if copy_self:
@@ -314,7 +316,7 @@ def all_to_all_with_splits(x, ispl, output=None, axis_name=None, verify=True, er
     else:
         return jax.tree.map(comm, x, output), dev_spl
 
-def all_to_all_along_axis(data, nij, axis=1, err_hint="", copy_self=True, pack_pytree=False):
+def all_to_all_along_axis(data, nij, axis=1, copy_self=True, pack_pytree=False, fix=None):
     axis_names = jax.sharding.get_abstract_mesh().axis_names
     shape = jax.sharding.get_abstract_mesh().axis_sizes
     ndim = len(shape)
@@ -340,8 +342,8 @@ def all_to_all_along_axis(data, nij, axis=1, err_hint="", copy_self=True, pack_p
     
     # communicate
     data_ji, dspl = all_to_all_with_splits(
-        data_ji, get_splits(nji), axis_name=axis_name, err_hint=err_hint, copy_self=copy_self, 
-        pack_pytree=pack_pytree
+        data_ji, get_splits(nji), axis_name=axis_name, copy_self=copy_self,
+        pack_pytree=pack_pytree, fix=fix
     )
     nji = jax.lax.all_to_all(nij, axis_name, axis, 0)
 
@@ -381,8 +383,8 @@ def dynamic_all_gather(x, nsend, output=None, axis_name=None, verify=True):
     if verify:
         out_size = pytree_len(output)
         dev_spl = dev_spl + raise_if(dev_spl[-1] >= out_size,
-            "The receiveing buffer (size: {out_size}) is to small (need: {need})",
-            out_size=out_size, need=dev_spl[-1],
+            "The receiving buffer is too small (need: {need}, have: {have})",
+            need=dev_spl[-1] + 1, have=out_size,
         )
 
     input_off = jnp.zeros(ndev, dtype=jnp.int32)
@@ -419,10 +421,10 @@ def all_to_all_with_irank(
         num: jax.Array | int | None = None,
         axis_name: str = None,
         verify: bool = True,
-        err_hint: str = "",
         copy_self: bool = True,
         pack_pytree: bool = False,
-        get_inverse: bool = False
+        get_inverse: bool = False,
+        fix: str | None = None
     ):
     """Communicate by indicating the rank of the receiving device
 
@@ -431,7 +433,7 @@ def all_to_all_with_irank(
     if axis_name is None:
         axis_name = jax.sharding.get_abstract_mesh().axis_names
     xsort, dev_spl, isort = arange_for_comm(irank, x, num=num, axis_name=axis_name)
-    x, dev_spl = all_to_all_with_splits(xsort, dev_spl, output, axis_name, verify=verify, err_hint=err_hint, copy_self=copy_self, pack_pytree=pack_pytree)
+    x, dev_spl = all_to_all_with_splits(xsort, dev_spl, output, axis_name, verify=verify, copy_self=copy_self, pack_pytree=pack_pytree, fix=fix)
     if get_inverse:
         invsort = jnp.zeros_like(isort).at[isort].set(jnp.arange(len(isort), dtype=isort.dtype))
         return x, dev_spl, invsort
@@ -446,22 +448,22 @@ def all_to_all_request(
     num: jax.Array | int | None = None,
     axis_name: str = None,
     verify: bool = True,
-    err_hint: str = "",
     copy_self: bool = True,
-    pack_pytree: bool = False
+    pack_pytree: bool = False,
+    fix: str | None = None
 ) -> jax.Array:
     if axis_name is None:
         axis_name = jax.sharding.get_abstract_mesh().axis_names
     # First inform the task with the data which indices we need
     indices_sort, dev_spl, isort = arange_for_comm(irank, indices, num=num, axis_name=axis_name)
     indices, dev_spl = all_to_all_with_splits(
-        indices_sort, dev_spl, output=None, axis_name=axis_name, verify=verify, err_hint=err_hint,
-        copy_self=copy_self, pack_pytree=pack_pytree
+        indices_sort, dev_spl, output=None, axis_name=axis_name, verify=verify,
+        copy_self=copy_self, pack_pytree=pack_pytree, fix=fix
     )
     # Then send back the data at those locations
     xsort, dev_spl = all_to_all_with_splits(
-        x[indices], dev_spl, output, axis_name=axis_name, verify=verify, err_hint=err_hint,
-        copy_self=copy_self, pack_pytree=pack_pytree
+        x[indices], dev_spl, output, axis_name=axis_name, verify=verify,
+        copy_self=copy_self, pack_pytree=pack_pytree, fix=fix
     )
     # rearange to the original order
     invsort = jnp.zeros_like(isort).at[isort].set(jnp.arange(len(isort), dtype=isort.dtype))
@@ -475,10 +477,10 @@ def all_to_all_request_children(
     output: jax.Array | Pytree | None = None,
     axis_name: str = None,
     verify: bool = True,
-    err_hint_parent: str = "",
-    err_hint_child: str = "",
     copy_self: bool = True,
-    pack_pytree: bool = False
+    pack_pytree: bool = False,
+    fix_parent: str | None = None,
+    fix_child: str | None = None
 ):
     if output is None:
         output = empty_like(data)
@@ -489,8 +491,8 @@ def all_to_all_request_children(
 
     # First inform the task with the data which indices we need
     indices, dev_spl = all_to_all_with_splits(
-        indices, dev_spl, output=None, axis_name=axis_name, verify=verify, err_hint=err_hint_parent,
-        copy_self=copy_self, pack_pytree=pack_pytree
+        indices, dev_spl, output=None, axis_name=axis_name, verify=verify,
+        copy_self=copy_self, pack_pytree=pack_pytree, fix=fix_parent
     )
         
     # fill a continous buffer with the requested data
@@ -504,16 +506,15 @@ def all_to_all_request_children(
 
     # send back the node_sizes so the receiver knows where each node starts
     node_sizes, node_dev_spl = all_to_all_with_splits(
-        node_sizes, dev_spl, axis_name=axis_name, verify=verify,
-        err_hint="\nThis should not fail...",  # (since it must be identical to input size)
+        node_sizes, dev_spl, axis_name=axis_name, verify=verify,  # cannot fail: same sizes
         pack_pytree=pack_pytree,
     )
     node_spl = cumsum_starting_with_zero(node_sizes)
     
     # Now send the child data
     xchild, child_dev_spl = all_to_all_with_splits(
-        child_data, child_dev_spl, output, axis_name=axis_name, verify=verify, err_hint=err_hint_child,
-        copy_self=copy_self, pack_pytree=pack_pytree
+        child_data, child_dev_spl, output, axis_name=axis_name, verify=verify,
+        copy_self=copy_self, pack_pytree=pack_pytree, fix=fix_child
     )
     
     return xchild, node_spl, child_dev_spl
@@ -547,8 +548,8 @@ def all_to_all_with_permute(x, ispl, buffer_bytes=8*1024**2, axis_name=None, ver
     if verify:
         out_size = pytree_len(output)
         ispl_recv = ispl_recv + raise_if(ispl_recv[-1] >= out_size,
-            "The receiving buffer (size: {out_size}) is to small (need: {need})",
-            out_size=out_size, need=ispl_recv[-1],
+            "The receiving buffer is too small (need: {need}, have: {have})",
+            need=ispl_recv[-1] + 1, have=out_size,
         )
 
     nsteps = (jnp.roll(nsend, -rank) + bsize - 1) // bsize

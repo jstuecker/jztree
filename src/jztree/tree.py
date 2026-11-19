@@ -13,7 +13,8 @@ from .config import TreeConfig, RegularizationConfig
 from .tools import cumsum_starting_with_zero, div_ceil, inverse_of_splits, map_in_range, masked_scatter
 from .comm import send_to_left, send_to_right, shift_particles_left
 from .comm import all_to_all_with_splits, global_splits, all_to_all_with_irank, in_shard_map_context
-from .jax_ext import pcast_like, get_rank_info, tree_map_by_len, raise_if
+from .jax_ext import pcast_like, get_rank_info, tree_map_by_len
+from .checks import raise_if
 from .jax_ext import concatenate_pytrees, separate_pytrees
 from .stats import statistics, stats_callback, AllocStats
 
@@ -280,9 +281,9 @@ def detect_leaf_boundaries(
     nfilled = jnp.sum(flag_split)
 
     flag_split = flag_split + raise_if(nfilled > alloc_size,
-        "Tree-Leaf allocation too small: filled={filled} size={size}.\n"
+        "Tree-Leaf allocation too small (need: {need}, have: {have}).\n"
         "Hint: Increase alloc_fac_nodes or max_leaf_size",
-        filled=nfilled, size=alloc_size, max_trace_depth=5
+        need=nfilled, have=alloc_size, fix="alloc_fac_nodes"
     )
 
     splits = jnp.where(flag_split, size=alloc_size, fill_value=npart)[0].astype(jnp.int32)
@@ -562,7 +563,7 @@ def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize:
     # Now organize and determine which chunks need to be send to each rank
     irank = search_sorted_z(xpivot, part.pos)-1
     (part, data), dev_spl = all_to_all_with_irank(
-        irank, (part, data), num=part.num, err_hint="\nHint: Increase padding."
+        irank, (part, data), num=part.num, fix="padding"
     )
     
     part.num = dev_spl[-1]
@@ -581,7 +582,7 @@ def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize:
             spl_send = jnp.clip(spl_target - spl_have[rank], 0, partz.num).astype(jnp.int32)
 
         (partz, dataz), dev_spl = all_to_all_with_splits(
-            (partz, dataz), spl_send, err_hint="\nHint: Increase padding of positions",
+            (partz, dataz), spl_send, fix="padding",
         )
         partz.num = dev_spl[-1]
 
@@ -756,9 +757,9 @@ def _define_split_hierarchy(
 
     # Check that the allocation is big enough
     level_spl = level_spl + raise_if(level_spl[-1] > alloc_size,
-        "Tree-node allocation too small: filled={filled} size={size}.\n"
+        "Tree-node allocation too small (need: {need}, have: {have}).\n"
         "Hint: Increase alloc_fac_nodes, max_leaf_size or coarse_fac",
-        filled=level_spl[-1], size=alloc_size
+        need=level_spl[-1], have=alloc_size, fix="alloc_fac_nodes"
     )
 
     stats_callback("allocation", AllocStats.record_filled_nodes, level_spl[-1], alloc_size)
@@ -944,10 +945,15 @@ def _dense_interaction_list(nnodes: jax.Array, size_nodes: int, size_ilist: int,
         ilist = jnp.where(idx < nint, idx % nnodes, 0)
         ispl = jnp.minimum(jnp.arange(0, size_nodes+1, dtype=dtype) * nnodes, nint)
 
-    ispl = ispl + raise_if((nnodes > size_nodes) | (nint > size_ilist),
-        "Cannot fit {nnodes}/{size_nodes}, {nint}/{size_ilist}\n"
-        "Hint: Increase alloc_fac_ilist",
-        nnodes=nnodes, size_nodes=size_nodes, nint=nint, size_ilist=size_ilist
+    ispl = ispl + raise_if(nnodes > size_nodes,
+        "Top-level nodes do not fit into the node allocation (need: {need}, have: {have})\n"
+        "Hint: Increase alloc_fac_nodes",
+        need=nnodes, have=size_nodes, fix="alloc_fac_nodes"
+    )
+    ispl = ispl + raise_if(nint > size_ilist,
+        "Top-level interactions do not fit into the interaction list (need: {need}, have: {have})"
+        "\nHint: Increase alloc_fac_ilist",
+        need=nint, have=size_ilist, fix="alloc_fac_ilist"
     )
 
     stats_callback("allocation", AllocStats.record_filled_interactions, nint, size_ilist)
@@ -1002,9 +1008,9 @@ def grouped_dense_interaction_list(nnodes: jax.Array | int, size_ilist: int,
         nint = ispl[-1]
 
     nsuper_nodes = nsuper_nodes + raise_if(nint > size_ilist,
-        "Cannot fit {n} interactions into interaction list with size {size}\n"
-        "Hint: Increase alloc_fac_ilist",
-        n=nint, size=size_ilist
+        "Top-level interactions do not fit into the interaction list (need: {need}, have: {have})"
+        "\nHint: Increase alloc_fac_ilist",
+        need=nint, have=size_ilist, fix="alloc_fac_ilist"
     )
     
     idx = jnp.arange(size_ilist, dtype=dtype)

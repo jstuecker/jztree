@@ -212,6 +212,12 @@ foreach(GEN_SRC IN LISTS GEN_FFI_CU)
   install(TARGETS ${MOD_NAME} LIBRARY DESTINATION ${JZTREE_BACKEND_PACKAGE_NAME})
 endforeach()
 
+# Handwritten FFI module for catchable runtime checks (see src/jztree/checks.py: raise_if)
+nanobind_add_module(ffi_errors "${CMAKE_CURRENT_SOURCE_DIR}/src/jztree_cuda/ffi_errors.cu")
+target_compile_options(ffi_errors PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3> $<$<COMPILE_LANGUAGE:CUDA>:-O3>)
+target_compile_features(ffi_errors PRIVATE cxx_std_17)
+install(TARGETS ffi_errors LIBRARY DESTINATION ${JZTREE_BACKEND_PACKAGE_NAME})
+
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/src/jztree_cuda/__init__.py.in"
   "${CMAKE_CURRENT_BINARY_DIR}/jztree_cuda/__init__.py"

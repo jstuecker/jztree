@@ -18,7 +18,8 @@ from .comm import pytree_len, all_to_all_with_irank, all_to_all_request
 from .comm import all_to_all_request_children, all_to_all_with_splits
 from .comm import in_shard_map_context
 from .jax_ext import pcast_vma, pcast_like, get_rank_info, tree_map_by_len
-from .jax_ext import raise_if, get_vma
+from .jax_ext import get_vma
+from .checks import raise_if
 from .stats import statistics, stats_callback, AllocStats
 
 from jztree_cuda import ffi_fof
@@ -63,9 +64,8 @@ def _fof_node2node(
 
     n1, n2 = node_ilist_spl[-1], ilist.size()
     node_ilist_spl = node_ilist_spl + raise_if(n1 > n2,
-        "The interaction list allocation is too small. (need: {n1} have: {n2})\n"
-        "Hint: Increase alloc_fac_ilist at least by a factor of {ratio:.1f}",
-        n1=n1, n2=n2, ratio=n1/n2
+        "The interaction list allocation is too small (need: {need}, have: {have})",
+        need=n1, have=n2, fix="alloc_fac_ilist"
     )
     node_ilist_ioth = jax.ffi.ffi_call("FofNode2NodeInsert",
         jax.ShapeDtypeStruct((ilist.size(),), jnp.int32) # node-node ilist
@@ -142,7 +142,8 @@ def _fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float=0., alloc_fac
     igroup = jnp.arange(size, dtype=jnp.int32)
     spl_n2n = th.ispl_n2n.append(spl, nsup+1, fill_value=spl[-1], resize=True)
     spl_n2n.ispl = spl_n2n.ispl + raise_if(spl_n2n.nfilled() > spl_n2n.size(),
-        "No space for top-level splits\nHint: Increase alloc_fac_nodes."
+        "No space for top-level splits (need: {need}, have: {have})",
+        need=spl_n2n.nfilled(), have=spl_n2n.size(), fix="alloc_fac_nodes"
     )
 
     # Infinite boxes prevent artificial supernodes from implying self-links.
@@ -266,7 +267,7 @@ def _distr_link_step(igroup: jax.Array, labels: Label, links: Link, nlinks: jax.
     # Communicate the links to the larger rank in the link
     send_rank = jnp.maximum(links.a.irank, links.b.irank)
     links, dev_spl = all_to_all_with_irank(
-        send_rank, links, num=nlinks, axis_name=axis_name, copy_self=False
+        send_rank, links, num=nlinks, axis_name=axis_name, copy_self=False, fix="alloc_fac_distr_links"
     )
 
     stats_callback("allocation", AllocStats.record_filled_links, dev_spl[-1], links.a.igroup.size)
@@ -410,7 +411,8 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
     # Define arrays we need during tree-walk
     spl_n2n = th.ispl_n2n.append(spl, nsup+1, fill_value=spl[-1], resize=True)
     spl_n2n.ispl = spl_n2n.ispl + raise_if(spl_n2n.nfilled() > spl_n2n.size(),
-        "No space for top-level splits\nHint: Increase alloc_fac_nodes."
+        "No space for top-level splits (need: {need}, have: {have})",
+        need=spl_n2n.nfilled(), have=spl_n2n.size(), fix="alloc_fac_nodes"
     )
 
     l2p = th.splits_leaf_to_part()
@@ -447,8 +449,7 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         # Request the remote node children that we need to interact with
         (geometry, ids, pid), parent_spl, dev_spl = all_to_all_request_children(
             ilist.dev_spl, ilist.ids, parent_spl, (geometry, jnp.arange(size, dtype=jnp.int32), pid),
-            axis_name=axis_name, err_hint_child="\nHint: Increase alloc_fac_nodes.",
-            err_hint_parent="\nHint: Increase alloc_fac_nodes."
+            axis_name=axis_name, fix_parent="alloc_fac_nodes", fix_child="alloc_fac_nodes"
         )
 
         stats_callback("allocation", AllocStats.record_filled_nodes_interaction, dev_spl[-1], size)
@@ -497,8 +498,7 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
     numpart = node_data.spl[-1]
     (posz, pids), spl, dev_spl = all_to_all_request_children(
         ilist.dev_spl, ilist.ids, node_data.spl, (posz, jnp.arange(size, dtype=jnp.int32)), axis_name=axis_name,
-        err_hint_parent="\nHint: Increase alloc_fac_nodes.",
-        err_hint_child="\nHint: Increase padding."
+        fix_parent="alloc_fac_nodes", fix_child="padding"
     )
 
     stats_callback("allocation", AllocStats.record_filled_part_interactions, dev_spl[-1], size)
@@ -521,9 +521,8 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
     link_data = link_data.append(links.stacked(axis=-1), num_links)
 
     link_data.ispl = link_data.ispl + raise_if(link_data.nfilled() > link_data.size(),
-        "The link allocation is too small. (need: {n1} have: {n2})\n"
-        "Hint: Increase alloc_fac_distr_links at least by a factor of {ratio:.1f}",
-        n1=link_data.nfilled(), n2=link_data.size(), ratio=link_data.size()/link_data.size()
+        "The link allocation is too small (need: {need}, have: {have})",
+        need=link_data.nfilled(), have=link_data.size(), fix="alloc_fac_distr_links"
     )
     stats_callback("allocation", AllocStats.record_filled_links, link_data.nfilled(), link_data.size())
 
