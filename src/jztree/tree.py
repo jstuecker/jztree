@@ -698,11 +698,10 @@ def _define_split_hierarchy(
     is_spl_on_level = is_spl_on_level | ((lbound <= 0) & (lvl > lvl_bound[0]))
     is_spl_on_level = is_spl_on_level | ((rbound >= nleaves) & (lvl > lvl_bound[1]))
 
-    # Every leaf boundary found by detect_leaf_boundaries must stay a splitting point on the leaf
-    # level. Re-deriving them from the size criterion above can drop boundaries that the leaf
-    # detection kept (e.g. if merging two leaves gives exactly the maximum size of every type),
-    # which would remove leaves from the hierarchy.
-    is_spl_on_level = is_spl_on_level.at[0].set(is_spl_on_level[0] | (npart_if_not_split > 0))
+    # Level 0 consists of the leaves: every boundary found by detect_leaf_boundaries is a split.
+    # (The size criterion above describes the coarser levels. Applying it to the leaves could
+    # drop boundaries that the leaf detection kept and remove leaves from the hierarchy.)
+    is_spl_on_level = is_spl_on_level.at[0].set(jnp.arange(len(lvl), dtype=jnp.int32) <= nleaves)
 
     if cfg_reg is not None: # optionally regularize nodes by a maximum extent per level
         # leaves were already regularized, so let's keep them all:
