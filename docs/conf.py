@@ -42,6 +42,7 @@ def _install_jax_stub():
 			return self
 
 	jax_mod = types.ModuleType("jax")
+	jax_mod.__file__ = __file__  # jztree.checks hides frames below jax's directory
 	jax_mod.Array = object
 	jax_mod.jax = jax_mod
 	jax_mod.numpy = np
@@ -146,6 +147,7 @@ autodoc_mock_imports = [
 	"jztree_cuda.ffi_sort",
 	"jztree_cuda.ffi_tools",
 	"jztree_cuda.ffi_tree",
+	"jztree_cuda.ffi_errors",
 	"jztree.stats",
 	"nvidia",
 	"nvidia.cuda_nvcc",

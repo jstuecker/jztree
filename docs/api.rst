@@ -61,6 +61,7 @@ multi-GPU setups, to keep track of particle counts.
 .. autofunction:: expand_particles
 .. autofunction:: flatten_particles
 .. autofunction:: pad_particles
+.. autofunction:: pad_particles_by_fraction
 .. autofunction:: squeeze_catalogue
 
 jztree.tree
@@ -95,6 +96,13 @@ bringing particles into group order and for calculating a group catalogue.
 
 .. automodule:: jztree.fof
    :members: fof_labels, distr_fof_labels, fof_and_catalogue, fof_is_superset
+   :member-order: bysource
+
+Runtime checks
+--------------
+
+.. automodule:: jztree.checks
+   :members: apply_fix, run_with_fixes, check_info, CheckInfo, raise_if, set_skip_checks
    :member-order: bysource
 
 JAX helpers

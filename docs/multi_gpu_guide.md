@@ -213,6 +213,9 @@ as would be required to calculate masses in FoF catalogues. The type hints in **
 in `jztree.tree.distr_zsort`, only indicate a minimal interface, but don't require that the
 provided data is a subclass of the indicated class.
 
+How much padding is needed, and what happens if it is too little, is described in
+{ref}`Padding errors and internal padding <padding-errors-and-internal-padding>` below.
+
 ## Distributed kNN
 
 If a padded instance of `Pos` is provided, the distributed kNN can be used more or less identically to the single-GPU version. However, bringing the full neighbour list back into input order is
@@ -337,7 +340,34 @@ srun python multi_gpu.py
 
 Of course, the setup may vary notably, depending on your cluster.
 
+(padding-errors-and-internal-padding)=
+## Padding errors and internal padding
+
+How much padding is needed depends on how well the particles are balanced between the ranks,
+e.g. during the domain decomposition of `jztree.tree.distr_zsort` or when ranks request
+particles from each other. If it is too little, the computation stops with an error whose
+suggested fix is `"padding"` (see the [error handling guide](error_handling.md)): a factor by
+which the particle arrays per rank need to grow. Since the padding is part of your input data,
+`jz.apply_fix` cannot fix it in a configuration by default. It raises a `ValueError` that states
+the required length per rank, and you need to pad the inputs more (e.g. with
+`jztree.data.pad_particles`).
+
+Alternatively, the top-level functions can pad their inputs internally. Set `extra_pad_fac` on
+their configuration (`KNNConfig`, `FofConfig`): `cfg.extra_pad_fac = 0.1` pads every input by
+10% of its length per rank, and `jz.apply_fix` and `jz.run_with_fixes` then increase it
+automatically if the padding is too small. kNN outputs in input order keep the input length,
+while z-ordered or FoF-ordered outputs have the padded length.
+
+Internal padding is convenient, but it copies the particle data into larger arrays inside the
+computation. It is therefore not recommended when memory usage is a concern, e.g. for large runs
+close to the GPU memory limit. Pad the input arrays when you create them instead, which needs no
+extra copy.
+
 ## Opt-in fatal error handling
+
+Failed allocation checks of **jz-tree** do not need this: they raise the same catchable error
+on all ranks (see the [error handling guide](error_handling.md)). The following is meant for
+errors that only some ranks see, e.g. exceptions in your own code or crashes.
 
 `--kill-on-bad-exit=1` tells `srun` to terminate peer tasks when a rank **exits
 nonzero**. A caught Python exception, or a process stuck in JAX shutdown, is not

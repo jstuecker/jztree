@@ -18,6 +18,27 @@ For additional details, also consider:
 * The arXiv preprint article: `arXiv:2604.05885 <https://arxiv.org/abs/2604.05885>`_
 * Jens Stücker's `personal homepage <https://jstuecker.github.io/>`_
 
+What's new in version 1.2
+-------------------------
+
+Version 1.2 of **jz-tree** is out now and brings some important changes. These are the main
+ones; see the :doc:`changelog <changelog>` for all details.
+
+* **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells, which
+  is faster in most cases and less prone to edge cases. If you build custom tree walks on
+  **jz-tree**, we recommend using the node bounding boxes as well.
+* **Error handling:** runtime and allocation errors now raise Python exceptions that you can
+  catch, on single and multiple GPUs (all ranks raise the same error). Too small allocations
+  can be fixed automatically with ``jz.apply_fix`` and ``jz.run_with_fixes``; see
+  :doc:`error_handling`.
+* **Changed defaults:** tree regularization is now off by default for kNN as well (it already
+  was for FoF); switch it back on with ``cfg.tree.regularization = RegularizationConfig()``.
+* **Interface changes:** shard-map arguments are keyword-only, and configs distinguish static
+  compilation choices from runtime values; use the supplied ``.jit`` / ``.smap`` helpers
+  instead of relying on hashing whole configs. kNN can return only the requested outputs.
+* **Bug fixes:** kNN with separate query points could return wrong neighbours due to a
+  leaf-detection bug, now fixed.
+
 Related projects
 ----------------
 
@@ -36,6 +57,7 @@ Related projects
 
    installation.md
    quickstart.md
+   error_handling.md
    multi_gpu_guide.md
    known_issues.md
    developer_guide.md

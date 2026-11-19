@@ -278,64 +278,47 @@ import jztree as jz
 
 pos = jax.random.uniform(jax.random.key(0), shape=(50000, 3))
 rnn, inn = jz.knn.knn.jit(pos, k=2000)
+rnn.block_until_ready()
 ```
 
-    ERROR:2026-04-05 00:14:06,135:jax._src.callback:442: jax.io_callback failed
-    Traceback (most recent call last):
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/callback.py", line 440, in io_callback_impl
-        return tree_util.tree_map(np.asarray, callback(*args))
-                                              ^^^^^^^^^^^^^^^
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/callback.py", line 70, in __call__
-        return tree_util.tree_leaves(self.callback_func(*args, **kwargs))
-                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-      File "/home/jens/repos/jz-tree/src/jztree/jax_ext.py", line 199, in _raise
-        raise exc(txt)
-    RuntimeError: 
-    ======== Relevant Error Message =========
-    RuntimeError at /home/jens/repos/jz-tree/src/jztree/knn.py:98:
-    The interaction list allocation is too small. (need: 693225, have: 533760)
-    Hint: increase alloc_fac_ilist at least by a factor of 1.3
-     Trace (last 12, tracing time, most recent call last):
-    -----------------------------------------
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/api_util.py", line 303, in _argnums_partial
-      File "/home/jens/repos/jz-tree/src/jztree/knn.py", line 273, in knn
-      File "/home/jens/repos/jz-tree/src/jztree/knn.py", line 186, in _knn_dual_walk
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/traceback_util.py", line 195, in reraise_with_filtered_traceback
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/lax/control_flow/loops.py", line 2438, in fori_loop
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/traceback_util.py", line 195, in reraise_with_filtered_traceback
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/lax/control_flow/loops.py", line 251, in scan
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/lax/control_flow/loops.py", line 236, in _create_jaxpr
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/interpreters/partial_eval.py", line 2309, in trace_to_jaxpr
-      File "/home/jens/.virtualenvs/uvjax/lib/python3.12/site-packages/jax/_src/lax/control_flow/loops.py", line 2324, in scanned_fun
-      File "/home/jens/repos/jz-tree/src/jztree/knn.py", line 177, in handle_level
-      File "/home/jens/repos/jz-tree/src/jztree/knn.py", line 98, in _knn_node2node_ilist
-    =========================================
-    
-    E0405 00:14:06.138016 1405994 pjrt_stream_executor_client.cc:2091] Execution of replica 0 failed: INTERNAL: CpuCallback error calling callback: Traceback (most recent call last):
-    [...]
+    JaxRuntimeError: FAILED_PRECONDITION: Check failed (trace-time call chain, most recent call last):
+      File "<ipython-input>", line 5, in <module>
+        rnn, inn = jz.knn.knn.jit(pos, k=2000)
+      File ".../jztree/knn.py", line 334, in knn
+        ilist = _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
+      File ".../jztree/knn.py", line 213, in _knn_dual_walk
+        ilist, counts = jax.lax.fori_loop(0, nlevels, handle_level,
+      File ".../jztree/knn.py", line 201, in handle_level
+        ilist = _knn_node2node_ilist(ilist, parent_spl, node_data, k=k, boxsize=boxsize,
+      File ".../jztree/knn.py", line 112, in _knn_node2node_ilist
+        ispl = ispl + raise_if(ispl[-1] > ilist.size(),
+    CheckFailed: The interaction list allocation is too small (need: 633252, have: 533760)
+    Fix: increase alloc_fac_ilist by a factor >= 1.19 (jz.apply_fix(cfg, error))
+    [jztree-check 4: 633252, 533760, 1.18639839] [executable_name='jit_knn']
 
+For returning 2000 neighbours a much larger region needs to be checked than in typical scenarios,
+so the code needs a larger allocation for the interaction list. As mentioned earlier, jax's jit
+compilation requires that allocations are predicted in advance. **jz-tree** tries its best to
+provide robust defaults, but it is of course not possible to provide a good estimate for every
+possible scenario.
 
-
-```{warning} 
-Jax puts a lot of noise into this type of error. The error is raised from a CPU callback function. So far this
-is the only way to abort a jitted computation based on dynamical data in jax... It's not pretty and we can only hope that there will be a better option in the future...
-```
-
-The relevant part of the error message says: "The interaction list allocation is too small. (need: 693225, have: 533760). Hint: increase alloc_fac_ilist at least by a factor of 1.3"
-
-This is actually quite understandable. For returning 2000 neighbours a much larger region needs to be checked than in typical scenarios... therefore, the code needs a larger allocation for the interaction list. As mentioned earlier, jax's jit compilation requires that allocations are predicted in advance. **jz-tree** trys its best to provide robust defaults, but it is of course not possible to provide a good estimate for every possible scenario.
-
-The solution is simply to update our configuration to use a larger allocation and the code runs through fine!
+The computation was stopped before anything could overflow. The message shows where the check
+was traced and which configuration value to increase. You can do this yourself, or let
+`jz.run_with_fixes` retry with increased allocations until the computation succeeds:
 
 
 ```python
-cfg = jz.config.KNNConfig(alloc_fac_ilist=400)
-pos = jax.random.uniform(jax.random.key(0), shape=(50000, 3))
-rnn, inn = jz.knn.knn.jit(pos, k=2000, cfg=cfg)
-print(rnn.shape, inn.shape)
+(rnn, inn), cfg = jz.run_with_fixes(
+    lambda cfg: jz.knn.knn.jit(pos, k=2000, cfg=cfg), jz.config.KNNConfig()
+)
+print(rnn.shape, inn.shape, cfg.alloc_fac_ilist)
 ```
 
-    (50000, 2000) (50000, 2000)
+    jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
+    (50000, 2000) (50000, 2000) 334.089786624
+
+The [error handling guide](error_handling.md) explains how to catch such errors, fix
+configurations automatically and what changes for multi-GPU runs.
 
 
 ## JIT, distributed execution, and differentiation

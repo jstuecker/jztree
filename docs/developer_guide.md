@@ -291,6 +291,30 @@ the fastest possible speed. I have set up a minimal setup in
 [this repository](https://github.com/jstuecker/jax-ffi-example) if you'd like to play around
 within a safe testing ground.
 
+### Errors and allocation checks
+
+The generated FFI handlers are marked as compatible with XLA command buffers (CUDA graphs), so
+XLA may record them into a graph. **Such a kernel must not return an error at runtime**: an error
+while a graph is recorded leaves the compiled program unusable for all later calls ("Recorded
+commands are not empty ..."). Real CUDA errors are unavoidable, but size conditions are not:
+
+* Check every condition that a kernel would otherwise report (e.g. an allocation that is too
+  small) in Python before the kernel call, using `jztree.checks.raise_if`. Its handler runs outside
+  of graphs and stops the program safely, with a catchable error.
+* Make the check a dependency of the kernel: `x = x + raise_if(...)` for an input `x` of the
+  kernel. Without the dependency the kernel may run before (or regardless of) the check.
+* Pass `fix=` (the config field or `"padding"`) and `need=`/`have=`, so that `jz.apply_fix` can
+  increase the allocation.
+* Conditions on static sizes (known at trace time) cost nothing when they pass: a predicate that
+  is a Python `False` creates no runtime check.
+* Avoid kernels whose required size is only known inside the kernel. For example, the node-node
+  interactions are split into a count kernel, a `jnp.cumsum` and an insert kernel, so that the
+  interaction list is checked between them and no CUB scratch space is needed.
+* Size CUB scratch buffers exactly at trace time. The z-order sort asks CUB for its scratch size
+  (`PosZorderSortScratchBytes` in `sort.cuh`, exported by the `ffi_sort` module, where it shares
+  the sort's CUB instantiations) and falls back to a sufficient estimate if no GPU is available at trace time.
+  The kernel still checks the size.
+
 ## Unit tests and benchmarks
 **jz-tree** is a well-tested and benchmarked codebase. If you check `tree -L 2` from `checks`, 
 you find the following structure:

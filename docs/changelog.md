@@ -17,6 +17,21 @@
 * Provide consistent JIT and shard-map compilation helpers, keyword-only
   shard-map arguments, isolated configuration defaults and readable `cfg.print()` output.
 * Use local sorting and tree construction for single-device shard maps.
+* Runtime checks (e.g. too small allocations) stop jitted computations before anything
+  overflows and raise a catchable `RuntimeError` with the trace-time call chain and the
+  values involved. `jz.apply_fix(cfg, error)` and `jz.run_with_fixes` increase the
+  responsible configuration value automatically; `jz.check_info(error).suggest_fixes()`
+  returns the required increases for values passed outside of a config. Under multi-GPU every
+  rank raises the same error instead of the other ranks waiting in the next collective.
+  `JZ_SKIP_CHECKS=1` removes the checks. See the new error handling guide.
+* `KNNConfig.extra_pad_fac` and `FofConfig.extra_pad_fac` pad multi-GPU inputs internally
+  (off by default), which `jz.apply_fix` increases if the padding is too small. This costs a
+  copy of the particles, so padding the inputs in advance remains preferable for large runs.
+* Split the kNN and FoF node-node kernels into counting and inserting, with the prefix sum
+  in JAX. They no longer need scratch space in the interaction list, and too small
+  interaction lists are always detected before a kernel could overflow them.
+* Allocate the exact scratch size of the z-order sort, queried from CUB at trace time
+  (about 6% less sort scratch memory).
 
 ### Fixes and compatibility
 
