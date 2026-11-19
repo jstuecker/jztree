@@ -6,6 +6,11 @@
 
 * Use fitted bounding boxes instead of Morton-node bounds, improving speed in
   most cases and making tree searches less prone to edge cases.
+* Disable tree regularization by default in kNN as well (it was already off for FoF). With
+  bounding boxes it is no longer needed to avoid slowdowns from very large nodes. It can
+  still give minor speed-ups in very isolated situations, e.g. a Gaussian point
+  distribution, and is easily switched back on with
+  `cfg.tree.regularization = RegularizationConfig()`.
 * Allocate only requested kNN outputs. Request all radii, all indices, or only
   the kth neighbour using `rmax`, `imax`, or `rmax_imax`; the default is unchanged.
 * Provide consistent JIT and shard-map compilation helpers, keyword-only

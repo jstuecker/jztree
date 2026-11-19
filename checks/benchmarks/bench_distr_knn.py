@@ -5,7 +5,7 @@ import pytest
 from jax.sharding import PartitionSpec as P, NamedSharding, AxisType
 
 from jztree_utils import ics
-from jztree.config import KNNConfig, RegularizationConfig
+from jztree.config import KNNConfig
 from jztree import knn
 from jztree import stats
 
@@ -23,7 +23,6 @@ def bench_distr_knn(jax_bench, N):
     pad, nfac = (1.0, 4.0) if N <= 1e7 else (0.6, 2.5)
 
     cfg.tree.alloc_fac_nodes = nfac
-    cfg.tree.regularization = RegularizationConfig()
 
     ndev = jax.device_count()
 

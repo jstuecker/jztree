@@ -308,7 +308,13 @@ def test_config_representation_and_dynamic_thresholds():
     from io import StringIO
     from jztree.config import KNNConfig, RegularizationConfig
 
-    cfg = KNNConfig()
+    from jztree.config import FofConfig, TreeConfig
+    # Regularization is off by default in all configs; it can be switched back on.
+    assert KNNConfig().tree.regularization is None
+    assert FofConfig().tree.regularization is None
+    assert TreeConfig().regularization is None
+    default = KNNConfig()
+    cfg = replace(default, tree=replace(default.tree, regularization=RegularizationConfig()))
     output = StringIO()
     cfg.print(file=output, links=None)
     assert 'KNNConfig' in output.getvalue()

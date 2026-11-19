@@ -9,7 +9,14 @@ class LoggingConfig():
 
 @config_dataclass(slots=True)
 class RegularizationConfig():
-    """Config controlling regularization."""
+    """Config controlling regularization of the tree.
+
+    Regularization splits tree nodes above a dynamically determined size. It is off by default
+    (``TreeConfig.regularization = None``): with bounding boxes, very large nodes no longer slow
+    down searches. It can still give minor speed-ups in very isolated situations, e.g. for a
+    Gaussian point distribution, and is easily switched back on with
+    ``cfg.tree.regularization = RegularizationConfig()``.
+    """
     regularize_percentile: float = 90.
     max_volume_fac: float = 20.
 
@@ -66,6 +73,5 @@ class KNNConfig:
         coarse_fac = 8.,
         alloc_fac_nodes = 1.,
         stop_coarsen = 2048,
-        mass_centered = False,
-        regularization=RegularizationConfig()
+        mass_centered = False
     ))
