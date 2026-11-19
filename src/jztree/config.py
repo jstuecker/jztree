@@ -13,9 +13,9 @@ class RegularizationConfig():
 
     Regularization splits tree nodes above a dynamically determined size. It is off by default
     (``TreeConfig.regularization = None``): with bounding boxes, very large nodes no longer slow
-    down searches. It can still give minor speed-ups in very isolated situations, e.g. for a
-    Gaussian point distribution, and is easily switched back on with
-    ``cfg.tree.regularization = RegularizationConfig()``.
+    down searches. It can still speed up strongly centrally concentrated distributions, e.g. a
+    Gaussian point distribution, by about 30-60%, while it costs 2-6% for grid, uniform and
+    cosmological particles. Switch it on with ``cfg.tree.regularization = RegularizationConfig()``.
     """
     regularize_percentile: float = 90.
     max_volume_fac: float = 20.

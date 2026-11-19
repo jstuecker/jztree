@@ -7,10 +7,11 @@
 * Use fitted bounding boxes instead of Morton-node bounds, improving speed in
   most cases and making tree searches less prone to edge cases.
 * Disable tree regularization by default in kNN as well (it was already off for FoF). With
-  bounding boxes it is no longer needed to avoid slowdowns from very large nodes. It can
-  still give minor speed-ups in very isolated situations, e.g. a Gaussian point
-  distribution, and is easily switched back on with
-  `cfg.tree.regularization = RegularizationConfig()`.
+  bounding boxes it is no longer needed to avoid slowdowns from very large nodes. It remains
+  available as an opt-in, `cfg.tree.regularization = RegularizationConfig()`, and can still
+  speed up strongly centrally concentrated distributions such as a Gaussian by about 30-60%
+  (see the figure below). For grid, uniform and cosmological particles it gives no benefit and
+  costs 2-6%.
 * Allocate only requested kNN outputs. Request all radii, all indices, or only
   the kth neighbour using `rmax`, `imax`, or `rmax_imax`; the default is unchanged.
 * Provide consistent JIT and shard-map compilation helpers, keyword-only
@@ -53,6 +54,16 @@ accumulation.
 ![kNN performance](./_static/knn-bbox.png)
 
 ![Cosmological FoF performance](./_static/fof-bbox.png)
+
+Regularization with and without bounding boxes: the same kNN benchmark (k=16, five
+distributions, one A100, N from 8.5e4 to 1e8) for four variants. The old tree (Morton nodes,
+dashed) without regularization is up to an order of magnitude slower for a Gaussian, which
+regularization or bounding boxes each remove. The lower panels show the difference to the new
+default, bounding boxes without regularization. Regularization on top of bounding boxes does
+not help for grid, uniform or cosmological particles, but still reduces the Gaussian run time.
+"Old" is the complete pre-1.2.0 tree, not a bounding-box-only ablation.
+
+![kNN regularization check](./_static/knn-regularization-check.png)
 
 ## Version 1.1.0
 
