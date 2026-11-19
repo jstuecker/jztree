@@ -6,7 +6,8 @@ from jztree.distributed import abort_distributed
 
 def pytest_addoption(parser):
     parser.addoption('--distributed-fail-fast', action='store_true',
-                     help='Exit this rank immediately on a fatal pytest failure; requires peer-killing launcher')
+                     help='Exit this rank immediately if pytest itself fails (collection, internal '
+                          'error, interrupt); requires peer-killing launcher')
     parser.addoption('--multi-gpu', action='store_true', help='Distributed cluster test selection')
 
 
@@ -21,12 +22,9 @@ class DistributedFailFast:
         directory = Path(xmlpath).resolve().parent if xmlpath else None
         abort_distributed(message, failure_dir=directory)
 
-    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
-    def pytest_runtest_logreport(self, report):
-        # Let normal reporters and the listener capture this report first.
-        yield
-        if report.failed:
-            self.abort(f'{report.nodeid} ({report.when})\n{report.longrepr}')
+    # Failed tests do not abort: allocation checks fail identically on all ranks, and most tests
+    # compare results after their last collective, so all ranks continue with the next test.
+    # Crashes still stop the job through the launcher (srun --kill-on-bad-exit).
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_collectreport(self, report):

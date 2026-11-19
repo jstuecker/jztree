@@ -394,7 +394,10 @@ caught inside the context remain recoverable; successful execution is unchanged.
 Asynchronous device errors must be synchronized inside the context.
 
 For this repository's pytest suite, explicitly add `--distributed-fail-fast`.
-This also handles pytest-caught setup, call, teardown and collection failures.
+This handles collection failures, pytest-internal errors and interrupts. Failed tests are
+recorded and the run continues: failed allocation checks raise the same error on every
+rank, and the tests compare their results after the last communication, so all ranks move on
+to the next test together. Crashes still stop the job through `--kill-on-bad-exit=1`.
 Expected failures and skips are not fatal. Failure records go beside the requested
 JUnit XML; final JUnit XML may be absent because pytest teardown is bypassed.
 Missing peer reports must be marked incomplete, not successful. The plugin uses
