@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import pytest
 import numpy as np
 from scipy.spatial import cKDTree
-from jztree.config import KNNConfig, TreeConfig
+from jztree.config import KNNConfig, TreeConfig, RegularizationConfig
 from jztree.data import Pos, PosMass, pad_particles
 import jztree as jz
 from jztree_utils import ics
@@ -292,3 +292,21 @@ def test_knn_output_selection(k, dtype):
     np.testing.assert_array_equal(imax, idx[:, -1])
     np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="rmax", **kwargs), rmax)
     np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="imax", **kwargs), imax)
+
+
+@pytest.mark.parametrize("regularization", [None, RegularizationConfig()])
+@pytest.mark.parametrize("seed", [4, 20])
+def test_knn_query_keeps_all_leaves(seed, regularization):
+    """Leaf boundaries that merge to exactly the maximum size must not drop leaves.
+
+    For these small inputs (separate query points, a single-level tree) a leaf pair holds exactly
+    max_leaf_size sources. Dropping its split from the hierarchy used to remove the last leaf from
+    all interaction lists, which gave wrong neighbours for regularization=None.
+    """
+    cfg = KNNConfig()
+    cfg = replace(cfg, tree=replace(cfg.tree, regularization=regularization))
+    pos = get_pos(N=700, seed=seed)
+    query = get_pos(N=32, seed=3)
+    rad, _ = jz.knn.knn.jit(pos, k=16, boxsize=1., part_query=query, cfg=cfg)
+    reference = cKDTree(np.asarray(pos), boxsize=1.).query(np.asarray(query), k=16)[0]
+    np.testing.assert_allclose(rad, reference, rtol=1e-5)
