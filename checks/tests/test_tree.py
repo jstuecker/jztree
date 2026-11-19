@@ -333,3 +333,21 @@ def test_config_representation_and_dynamic_thresholds():
     assert thresholds(structural) == 30
     assert len(traces) == 2
     assert KNNConfig.__hash__ is None
+
+
+@pytest.mark.parametrize("seed,nsrc,nquery", [(130, 952, 435), (133, 770, 751), (137, 742, 637), (142, 314, 14),
+                                          (138, 879, 507), (139, 698, 295), (131, 719, 467), (119, 685, 655)])
+def test_multi_type_leaves_respect_max_size(seed, nsrc, nquery):
+    """No leaf holds more than max_leaf_size particles of any type (sources and queries)."""
+    cfg = jz.config.KNNConfig().tree  # max_leaf_size = 48, the size used for the seeds below
+    rng = np.random.default_rng(seed)
+    src = jnp.asarray(rng.random((nsrc, 3), dtype=np.float32))
+    query = jnp.asarray(rng.random((nquery, 3), dtype=np.float32))
+
+    _, th = jz.tree.zsort_and_tree_multi_type.jit((src, query), cfg_tree=cfg)
+
+    for itype, num in enumerate((nsrc, nquery)):
+        spl = np.asarray(th.splits_leaf_to_part(ptype=itype))
+        counts = np.diff(spl)
+        assert counts.sum() == num
+        assert counts.max() <= cfg.max_leaf_size, f"type {itype}: leaf with {counts.max()} particles"

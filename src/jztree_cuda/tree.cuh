@@ -76,9 +76,12 @@ __global__ void FlagLeafBoundaries(
 
     for(int type=0; type<num_types; type++) {
         // Find the boundaries of each node
+        // level[i] is the split *after* particle ioff+i (and types[i] its type). A particle
+        // starts a new run if the split *before* it has a level >= mylevel, so use level[i-1].
+        // The scan covers the scan_size particles ending at the left neighbour of this split.
         int lsize = 0;
-        for(int i = idx - scan_size; i < idx; i++) {
-            lsize = (level[i] < mylevel ? lsize : 0) + 1*(types[i] == type);
+        for(int i = idx - scan_size + 1; i <= idx; i++) {
+            lsize = (level[i - 1] < mylevel ? lsize : 0) + 1*(types[i] == type);
         }
         int rsize = 0;
         for(int i = idx + scan_size; i > idx; i--) {
