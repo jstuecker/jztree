@@ -132,11 +132,11 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 
 /* ---------------------------------------------------------------------------------------------- */
-/*                             FFI call to CUDA kernel: FofNode2Node                              */
+/*                             FFI call to CUDA kernel: FofNode2NodeCount                         */
 /* ---------------------------------------------------------------------------------------------- */
 
 
-using FofNode2NodeDispatchFn = std::string (*)(
+using FofNode2NodeCountDispatchFn = std::string (*)(
     cudaStream_t stream,
     const void *parent_ilist_spl,
     const void *parent_ilist,
@@ -144,17 +144,15 @@ using FofNode2NodeDispatchFn = std::string (*)(
     const void *nodes,
     const void *node_igroup_in,
     void *node_igroup,
-    void *node_ilist_spl,
-    void *node_ilist,
+    void *node_ilist_count,
     float r2link,
     float boxsize,
     int size_parent,
     int size_node,
-    size_t size_node_ilist,
     int block_size
 );
 template <int dim, typename tvec>
-static std::string FofNode2NodeDispatchWrapper(
+static std::string FofNode2NodeCountDispatchWrapper(
     cudaStream_t stream,
     const void *parent_ilist_spl,
     const void *parent_ilist,
@@ -162,16 +160,14 @@ static std::string FofNode2NodeDispatchWrapper(
     const void *nodes,
     const void *node_igroup_in,
     void *node_igroup,
-    void *node_ilist_spl,
-    void *node_ilist,
+    void *node_ilist_count,
     float r2link,
     float boxsize,
     int size_parent,
     int size_node,
-    size_t size_node_ilist,
     int block_size
 ) {
-    return FofNode2Node<dim, tvec>(
+    return FofNode2NodeCount<dim, tvec>(
         stream,
         reinterpret_cast<const int *>(parent_ilist_spl),
         reinterpret_cast<const int *>(parent_ilist),
@@ -179,18 +175,16 @@ static std::string FofNode2NodeDispatchWrapper(
         reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
         reinterpret_cast<const int *>(node_igroup_in),
         reinterpret_cast<int *>(node_igroup),
-        reinterpret_cast<int *>(node_ilist_spl),
-        reinterpret_cast<int *>(node_ilist),
+        reinterpret_cast<int *>(node_ilist_count),
         r2link,
         boxsize,
         size_parent,
         size_node,
-        size_node_ilist,
         block_size
     );
 }
 
-ffi::Error FofNode2NodeFFIHost(
+ffi::Error FofNode2NodeCountFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer parent_ilist_spl,
     ffi::AnyBuffer parent_ilist,
@@ -198,8 +192,7 @@ ffi::Error FofNode2NodeFFIHost(
     ffi::AnyBuffer nodes,
     ffi::AnyBuffer node_igroup_in,
     ffi::Result<ffi::AnyBuffer> node_igroup,
-    ffi::Result<ffi::AnyBuffer> node_ilist_spl,
-    ffi::Result<ffi::AnyBuffer> node_ilist,
+    ffi::Result<ffi::AnyBuffer> node_ilist_count,
     float r2link,
     float boxsize,
     int block_size,
@@ -207,24 +200,23 @@ ffi::Error FofNode2NodeFFIHost(
 ) {
     int size_parent = parent_spl.element_count() - 1;
     int size_node = node_igroup->element_count();
-    size_t size_node_ilist = node_ilist->element_count();
 
     DT tvec = nodes.element_type();
 
     // We have template parameters, so we need to instantiate all valid templates.
     // We select a function pointer through a map with a stable, type-erased signature.
     using TTuple = std::tuple<int, DT>;
-    using TFunc = FofNode2NodeDispatchFn;
+    using TFunc = FofNode2NodeCountDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
         {{2, DT::F32},
-            &FofNode2NodeDispatchWrapper<2, float>},
+            &FofNode2NodeCountDispatchWrapper<2, float>},
         {{2, DT::F64},
-            &FofNode2NodeDispatchWrapper<2, double>},
+            &FofNode2NodeCountDispatchWrapper<2, double>},
         {{3, DT::F32},
-            &FofNode2NodeDispatchWrapper<3, float>},
+            &FofNode2NodeCountDispatchWrapper<3, float>},
         {{3, DT::F64},
-            &FofNode2NodeDispatchWrapper<3, double>}
+            &FofNode2NodeCountDispatchWrapper<3, double>}
     };
 
     const TTuple key = TTuple(dim, tvec);
@@ -233,14 +225,14 @@ ffi::Error FofNode2NodeFFIHost(
     if (it == instance_map.end()) {
         return ffi::Error::Internal(
             "\nUnsupported template parameter combination for (dim, tvec)"
-            " in FofNode2NodeFFIHost -- Only supporting:\n"
+            " in FofNode2NodeCountFFIHost -- Only supporting:\n"
             "(2, float), "
             "(2, double), "
             "(3, float), "
             "(3, double)"
         );
     }
-    FofNode2NodeDispatchFn instance = it->second;
+    FofNode2NodeCountDispatchFn instance = it->second;
 
     // Now call our function
     std::string result = instance(
@@ -251,12 +243,162 @@ ffi::Error FofNode2NodeFFIHost(
         nodes.untyped_data(),
         node_igroup_in.untyped_data(),
         node_igroup->untyped_data(),
-        node_ilist_spl->untyped_data(),
-        node_ilist->untyped_data(),
+        node_ilist_count->untyped_data(),
         r2link,
         boxsize,
         size_parent,
         size_node,
+        block_size
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    FofNode2NodeCountFFI,
+    FofNode2NodeCountFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist */
+        .Arg<ffi::AnyBuffer>() /* parent_spl */
+        .Arg<ffi::AnyBuffer>() /* nodes */
+        .Arg<ffi::AnyBuffer>() /* node_igroup_in */
+        .Ret<ffi::AnyBuffer>() /* node_igroup */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_count */
+        .Attr<float>("r2link")
+        .Attr<float>("boxsize")
+        .Attr<int>("block_size")
+        .Attr<int>("dim"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: FofNode2NodeInsert                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using FofNode2NodeInsertDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_igroup,
+    const void *node_ilist_spl,
+    void *node_ilist,
+    float r2link,
+    float boxsize,
+    int size_parent,
+    size_t size_node_ilist,
+    int block_size
+);
+template <int dim, typename tvec>
+static std::string FofNode2NodeInsertDispatchWrapper(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_igroup,
+    const void *node_ilist_spl,
+    void *node_ilist,
+    float r2link,
+    float boxsize,
+    int size_parent,
+    size_t size_node_ilist,
+    int block_size
+) {
+    return FofNode2NodeInsert<dim, tvec>(
+        stream,
+        reinterpret_cast<const int *>(parent_ilist_spl),
+        reinterpret_cast<const int *>(parent_ilist),
+        reinterpret_cast<const int *>(parent_spl),
+        reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
+        reinterpret_cast<const int *>(node_igroup),
+        reinterpret_cast<const int *>(node_ilist_spl),
+        reinterpret_cast<int *>(node_ilist),
+        r2link,
+        boxsize,
+        size_parent,
+        size_node_ilist,
+        block_size
+    );
+}
+
+ffi::Error FofNode2NodeInsertFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer parent_ilist_spl,
+    ffi::AnyBuffer parent_ilist,
+    ffi::AnyBuffer parent_spl,
+    ffi::AnyBuffer nodes,
+    ffi::AnyBuffer node_igroup,
+    ffi::AnyBuffer node_ilist_spl,
+    ffi::Result<ffi::AnyBuffer> node_ilist,
+    float r2link,
+    float boxsize,
+    int block_size,
+    int dim
+) {
+    int size_parent = parent_spl.element_count() - 1;
+    size_t size_node_ilist = node_ilist->element_count();
+
+    DT tvec = nodes.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = FofNode2NodeInsertDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            &FofNode2NodeInsertDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &FofNode2NodeInsertDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &FofNode2NodeInsertDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &FofNode2NodeInsertDispatchWrapper<3, double>}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in FofNode2NodeInsertFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double)"
+        );
+    }
+    FofNode2NodeInsertDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        parent_ilist_spl.untyped_data(),
+        parent_ilist.untyped_data(),
+        parent_spl.untyped_data(),
+        nodes.untyped_data(),
+        node_igroup.untyped_data(),
+        node_ilist_spl.untyped_data(),
+        node_ilist->untyped_data(),
+        r2link,
+        boxsize,
+        size_parent,
         size_node_ilist,
         block_size
     );
@@ -275,17 +417,16 @@ ffi::Error FofNode2NodeFFIHost(
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    FofNode2NodeFFI,
-    FofNode2NodeFFIHost,
+    FofNode2NodeInsertFFI,
+    FofNode2NodeInsertFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
         .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
         .Arg<ffi::AnyBuffer>() /* parent_ilist */
         .Arg<ffi::AnyBuffer>() /* parent_spl */
         .Arg<ffi::AnyBuffer>() /* nodes */
-        .Arg<ffi::AnyBuffer>() /* node_igroup_in */
-        .Ret<ffi::AnyBuffer>() /* node_igroup */
-        .Ret<ffi::AnyBuffer>() /* node_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* node_igroup */
+        .Arg<ffi::AnyBuffer>() /* node_ilist_spl */
         .Ret<ffi::AnyBuffer>() /* node_ilist */
         .Attr<float>("r2link")
         .Attr<float>("boxsize")
@@ -514,7 +655,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 
 NB_MODULE(ffi_fof, m) {
     m.def("NodeToChildLabel", []() { return EncapsulateFfiCall(&NodeToChildLabelFFI); });
-    m.def("FofNode2Node", []() { return EncapsulateFfiCall(&FofNode2NodeFFI); });
+    m.def("FofNode2NodeCount", []() { return EncapsulateFfiCall(&FofNode2NodeCountFFI); });
+    m.def("FofNode2NodeInsert", []() { return EncapsulateFfiCall(&FofNode2NodeInsertFFI); });
     m.def("FofLeaf2Leaf", []() { return EncapsulateFfiCall(&FofLeaf2LeafFFI); });
     m.def("InsertLinks", []() { return EncapsulateFfiCall(&InsertLinksFFI); });
 }

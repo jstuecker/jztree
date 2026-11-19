@@ -204,8 +204,13 @@ __global__ void KernelContractLinks(
     igroup[idx] = igr;
 }
 
+// The node-node links and interactions are found in two steps, so that no scratch space is needed
+// and no kernel can run out of space: FofNode2NodeCount links the nodes and counts the interactions
+// per node, the caller computes node_ilist_spl = cumsum(node_ilist_count) in JAX and checks the
+// allocation, and FofNode2NodeInsert inserts them. (Kernels may run inside CUDA graphs.)
+
 template <int dim, typename tvec>
-std::string FofNode2Node(
+std::string FofNode2NodeCount(
     cudaStream_t stream,
     const int*  parent_ilist_spl,
     const int*  parent_ilist,
@@ -213,22 +218,17 @@ std::string FofNode2Node(
     const Bounds<dim,tvec>* nodes,
     const int*  node_igroup_in,
     int*  node_igroup,
-    int*  node_ilist_spl,
-    int*  node_ilist,
+    int*  node_ilist_count,  // size_node + 1; [0] = 0, [i+1] = interactions of node i
     // Parameters:
     const float r2link,
     const float boxsize,
     const int size_parent,
     const int size_node,
-    const size_t size_node_ilist,
     const int block_size
 ) {
     size_t smem_alloc_bytes = block_size * (sizeof(Bounds<dim,tvec>) + sizeof(int));
 
-    cudaMemsetAsync(node_ilist_spl, 0, sizeof(int)*(size_node+1), stream);
-    cudaMemsetAsync(node_ilist, 0, sizeof(int)*size_node_ilist, stream);
-
-    int* interaction_count = node_ilist_spl + 1; // use the node_ilist_spl as temporary storage
+    cudaMemsetAsync(node_ilist_count, 0, sizeof(int)*(size_node+1), stream);
 
     if (node_igroup != node_igroup_in)
         cudaMemcpyAsync(node_igroup, node_igroup_in, size_node*sizeof(int), cudaMemcpyDeviceToDevice, stream);
@@ -237,7 +237,7 @@ std::string FofNode2Node(
     NodeFof_Link_Count_Insert<0,dim,tvec><<< size_parent, block_size, smem_alloc_bytes, stream >>>(
         parent_ilist_spl, parent_ilist, parent_spl, nodes, nullptr,
         node_igroup, nullptr, nullptr,
-        r2link, boxsize, size_node_ilist
+        r2link, boxsize, 0
     );
 
     // contract links so that each node points to its root
@@ -247,36 +247,39 @@ std::string FofNode2Node(
     // pass 1: count interactions
     NodeFof_Link_Count_Insert<1,dim,tvec><<< size_parent, block_size, smem_alloc_bytes, stream >>>(
         parent_ilist_spl, parent_ilist, parent_spl, nodes, nullptr,
-        node_igroup, interaction_count, nullptr,
-        r2link, boxsize, size_node_ilist
+        node_igroup, node_ilist_count + 1, nullptr,
+        r2link, boxsize, 0
     );
+    return std::string();
+}
 
-    // Get the prefix sum with CUB
-    // We can use the interaction list array as a temporary stoarge
-    // This should easily fit in general, but better check that it actually does:
-    size_t tmp_bytes;
-    cub::DeviceScan::InclusiveSum(
-        nullptr, tmp_bytes, node_ilist_spl + 1, node_ilist_spl + 1,  size_node, stream
-    ); // determine the needed allocation size for CUB:
+template <int dim, typename tvec>
+std::string FofNode2NodeInsert(
+    cudaStream_t stream,
+    const int*  parent_ilist_spl,
+    const int*  parent_ilist,
+    const int*  parent_spl,
+    const Bounds<dim,tvec>* nodes,
+    const int*  node_igroup,
+    const int*  node_ilist_spl,
+    int*  node_ilist,
+    // Parameters:
+    const float r2link,
+    const float boxsize,
+    const int size_parent,
+    const size_t size_node_ilist,
+    const int block_size
+) {
+    size_t smem_alloc_bytes = block_size * (sizeof(Bounds<dim,tvec>) + sizeof(int));
 
-    if (tmp_bytes > size_node_ilist * sizeof(int)) {
-        return std::string(
-            "Scan allocation too small!  Needed: " +  std::to_string(tmp_bytes) + " bytes. " + 
-            "Have:" + std::to_string(size_node_ilist * sizeof(int)) + " bytes. " +
-            "Hint: Increase alloc_fac_ilist"
-        );
-    }
-    cub::DeviceScan::InclusiveSum(
-        node_ilist, tmp_bytes, interaction_count, node_ilist_spl + 1, size_node, stream
-    );
+    cudaMemsetAsync(node_ilist, 0, sizeof(int)*size_node_ilist, stream);
 
     // pass 2: insert interactions
     NodeFof_Link_Count_Insert<2,dim,tvec><<< size_parent, block_size, smem_alloc_bytes, stream >>>(
         parent_ilist_spl, parent_ilist, parent_spl, nodes, node_ilist_spl,
-        node_igroup, nullptr, node_ilist,
+        const_cast<int*>(node_igroup), nullptr, node_ilist,
         r2link, boxsize, size_node_ilist
     );
-    
     return std::string();
 }
 

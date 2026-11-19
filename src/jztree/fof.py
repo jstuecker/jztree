@@ -22,7 +22,8 @@ from .jax_ext import raise_if, get_vma
 from .stats import statistics, stats_callback, AllocStats
 
 from jztree_cuda import ffi_fof
-jax.ffi.register_ffi_target("FofNode2Node", ffi_fof.FofNode2Node(), platform="CUDA")
+jax.ffi.register_ffi_target("FofNode2NodeCount", ffi_fof.FofNode2NodeCount(), platform="CUDA")
+jax.ffi.register_ffi_target("FofNode2NodeInsert", ffi_fof.FofNode2NodeInsert(), platform="CUDA")
 jax.ffi.register_ffi_target("FofLeaf2Leaf", ffi_fof.FofLeaf2Leaf(), platform="CUDA")
 jax.ffi.register_ffi_target("InsertLinks", ffi_fof.InsertLinks(), platform="CUDA")
 jax.ffi.register_ffi_target("NodeToChildLabel", ffi_fof.NodeToChildLabel(), platform="CUDA")
@@ -46,28 +47,35 @@ def _fof_node2node(
     
     size = len(node_data)
 
-    outputs = (
+    # Two kernels: count the interactions per node, then insert them at the offsets of a prefix
+    # sum in JAX. The allocation is checked in between, so no kernel can run out of space.
+    dim = np.int32(node_data.shape[-1] // 2)
+    node_igroup, counts = jax.ffi.ffi_call("FofNode2NodeCount", (
         jax.ShapeDtypeStruct((size,), jnp.int32), # node igroup
-        jax.ShapeDtypeStruct((size+1,), jnp.int32), # node ilist splits
-        jax.ShapeDtypeStruct((ilist.size(),), jnp.int32) # node-node ilist
-    )
-
-    res = jax.ffi.ffi_call("FofNode2Node", outputs, input_output_aliases={4:0})(
+        jax.ShapeDtypeStruct((size+1,), jnp.int32), # interactions per node (shifted by one)
+    ), input_output_aliases={4:0})(
         ilist_ispl, ilist_isrc, spl_parent, node_data, node_igroup,
-        r2link=np.float32(rlink*rlink), boxsize=np.float32(boxsize), block_size=np.int32(block_size),
-        dim=np.int32(node_data.shape[-1] // 2)
+        r2link=np.float32(rlink*rlink), boxsize=np.float32(boxsize),
+        block_size=np.int32(block_size), dim=dim
     )
+    node_igroup, counts = pcast_like((node_igroup, counts), like=ilist.isrc)
+    node_ilist_spl = jnp.cumsum(counts, dtype=jnp.int32)
 
-    node_igroup, node_ilist_spl, node_ilist_ioth = pcast_like(res, like=ilist.isrc)
-
-    node_ilist = verify_ilist(InteractionList(node_ilist_spl, node_ilist_ioth))
-
-    n1, n2 = node_ilist.nfilled(), node_ilist.isrc.shape[0]
-    node_igroup = node_igroup + raise_if(n1 > n2,
+    n1, n2 = node_ilist_spl[-1], ilist.size()
+    node_ilist_spl = node_ilist_spl + raise_if(n1 > n2,
         "The interaction list allocation is too small. (need: {n1} have: {n2})\n"
         "Hint: Increase alloc_fac_ilist at least by a factor of {ratio:.1f}",
         n1=n1, n2=n2, ratio=n1/n2
     )
+    node_ilist_ioth = jax.ffi.ffi_call("FofNode2NodeInsert",
+        jax.ShapeDtypeStruct((ilist.size(),), jnp.int32) # node-node ilist
+    )(
+        ilist_ispl, ilist_isrc, spl_parent, node_data, node_igroup, node_ilist_spl,
+        r2link=np.float32(rlink*rlink), boxsize=np.float32(boxsize),
+        block_size=np.int32(block_size), dim=dim
+    )
+    node_ilist_ioth = pcast_like(node_ilist_ioth, like=ilist.isrc)
+    node_ilist = verify_ilist(InteractionList(node_ilist_spl, node_ilist_ioth))
 
     stats_callback("allocation", AllocStats.record_filled_interactions, n1, n2)
 

@@ -348,7 +348,7 @@ std::string KnnLeaf2Leaf(
     size_t size_rad,
     size_t size_id,
     bool kth_only,
-    bool sort_ilist             // interaction list was sorted by KnnNode2Node
+    bool sort_ilist             // interaction list was sorted by KnnNode2NodeInsert
 ) {
     int block_size = 32;
     int smem_size = block_size*sizeof(PosId<dim, tvec>);
@@ -643,8 +643,13 @@ __global__ void KnnNode2NodeCountInsert(
 /*                                          Host function                                         */
 /* ---------------------------------------------------------------------------------------------- */
 
+// The node-node interactions are found in two steps, so that no scratch space is needed and no
+// kernel can run out of space: KnnNode2NodeCount counts the interactions per node, the caller
+// computes node_ilist_spl = cumsum(node_ilist_count) in JAX and checks the allocation, and
+// KnnNode2NodeInsert inserts them. (Kernels may run inside CUDA graphs, where they must not fail.)
+
 template <int dim, typename tvec>
-std::string KnnNode2Node(
+std::string KnnNode2NodeCount(
     cudaStream_t stream,
     const int32_t* parent_ilist_spl,
     const int32_t* parent_ilist_ioth,
@@ -654,24 +659,21 @@ std::string KnnNode2Node(
     const int32_t* nodes_npart,
     // outputs
     float* node_rmax2,
-    int32_t* node_ilist_spl,
-    int32_t* node_ilist_ioth,
-    float* node_ilist_r2,
+    int32_t* node_ilist_count,  // size_nodes + 1; [0] = 0, [i+1] = interactions of node i
     // parameters
     const int k,
     const size_t blocksize_fill,
-    const size_t blocksize_sort,
     float boxsize,
-    bool sort_ilist,            // sort each node's interactions by distance (enables early exit)
+    bool sort_ilist,
     // parameters that can be infered inside ffi:
     const int size_parents,
-    const int size_nodes,
-    const size_t node_ilist_size
+    const int size_nodes
 ) {
     ConstInteractionList par_ilist = {parent_ilist_spl, parent_ilist_ioth, parent_ilist_r2};
-    InteractionList node_ilist = {node_ilist_spl, node_ilist_ioth, node_ilist_r2};
+    // Pass 0 only reads offsets that it does not use, the counts serve as placeholder
+    InteractionList node_ilist = {node_ilist_count, nullptr, nullptr};
 
-    cudaMemsetAsync(node_ilist.spl, 0, sizeof(int32_t)*(size_nodes+1), stream);
+    cudaMemsetAsync(node_ilist_count, 0, sizeof(int32_t)*(size_nodes+1), stream);
 
     size_t smem_alloc_size = blocksize_fill * (2*sizeof(Vec<dim,tvec>) + sizeof(int));
 
@@ -694,41 +696,45 @@ std::string KnnNode2Node(
     smem_alloc_size = blocksize_fill * 2*sizeof(Vec<dim,tvec>);
     KnnNode2NodeCountInsert<0,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
-        node_ilist.spl + 1, node_ilist, // output
-        node_ilist_size, boxsize, sort_ilist    // parameters
+        node_ilist_count + 1, node_ilist, // output
+        0, boxsize, sort_ilist
     );
+    return std::string();
+}
 
-    // Get the prefix sum with CUB
-    // We can use the interaction list array as a temporary stoarge
-    // This should easily fit in general, but better check that it actually does:
-    size_t tmp_bytes;
-    cub::DeviceScan::InclusiveSum(
-        nullptr, tmp_bytes, node_ilist.spl + 1, node_ilist.spl + 1,  size_nodes, stream
-    ); // determine the needed allocation size for CUB:
+template <int dim, typename tvec>
+std::string KnnNode2NodeInsert(
+    cudaStream_t stream,
+    const int32_t* parent_ilist_spl,
+    const int32_t* parent_ilist_ioth,
+    const float* parent_ilist_r2,
+    const int32_t* parent_spl,
+    const Bounds<dim,tvec>* nodes,
+    const float* node_rmax2,
+    const int32_t* node_ilist_spl,
+    // outputs
+    int32_t* node_ilist_ioth,
+    float* node_ilist_r2,
+    // parameters
+    const size_t blocksize_fill,
+    const size_t blocksize_sort,
+    float boxsize,
+    bool sort_ilist,
+    // parameters that can be infered inside ffi:
+    const int size_parents,
+    const int size_nodes,
+    const size_t node_ilist_size
+) {
+    ConstInteractionList par_ilist = {parent_ilist_spl, parent_ilist_ioth, parent_ilist_r2};
+    InteractionList node_ilist = {const_cast<int32_t*>(node_ilist_spl), node_ilist_ioth, node_ilist_r2};
 
-    if (tmp_bytes > node_ilist_size * sizeof(int)) {
-        return std::string(
-            "Scan allocation too small!  Needed: " +  std::to_string(tmp_bytes) + " bytes." + 
-            "Have:" + std::to_string(node_ilist_size * sizeof(int)) + " bytes. "
-        );
-    }
-    cub::DeviceScan::InclusiveSum(
-        node_ilist_ioth, tmp_bytes, node_ilist.spl + 1, node_ilist.spl + 1, size_nodes, stream
-    );
-
-    // Now insert the interactions
-    smem_alloc_size = blocksize_fill * 2*sizeof(Vec<dim,tvec>);
+    size_t smem_alloc_size = blocksize_fill * 2*sizeof(Vec<dim,tvec>);
     KnnNode2NodeCountInsert<1,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
         nullptr, node_ilist, // output
-        node_ilist_size, boxsize, sort_ilist    // parameters
+        node_ilist_size, boxsize, sort_ilist
     );
 
-    // Now sort the interaction list segments. (This will allow early exit in the knn search)
-    // Note: We cannot use CUB here, since its segmented search is not jax-compatible. 
-    // (Probably because it uses dynamic dispatches internally)
-    // Since most segments are small enough to be sorted in shared memory, this adds a very
-    // small overhead (~ O(2ms) for 1M particles). So it is well worth it.
     if(sort_ilist) {
         int smem_size = 512;
         size_t smem_bytes = smem_size * (sizeof(float) + sizeof(int32_t));
@@ -736,10 +742,8 @@ std::string KnnNode2Node(
             node_ilist_r2, node_ilist_ioth, node_ilist.spl, size_nodes, smem_size
         );
     }
-    
     return std::string();
 }
-
 
 /* ---------------------------------------------------------------------------------------------- */
 /*                                           SegmentSort                                          */

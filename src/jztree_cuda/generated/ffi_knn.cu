@@ -253,11 +253,11 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 
 /* ---------------------------------------------------------------------------------------------- */
-/*                             FFI call to CUDA kernel: KnnNode2Node                              */
+/*                             FFI call to CUDA kernel: KnnNode2NodeCount                         */
 /* ---------------------------------------------------------------------------------------------- */
 
 
-using KnnNode2NodeDispatchFn = std::string (*)(
+using KnnNode2NodeCountDispatchFn = std::string (*)(
     cudaStream_t stream,
     const void *parent_ilist_spl,
     const void *parent_ilist_ioth,
@@ -266,20 +266,16 @@ using KnnNode2NodeDispatchFn = std::string (*)(
     const void *nodes,
     const void *nodes_npart,
     void *node_rmax2,
-    void *node_ilist_spl,
-    void *node_ilist_ioth,
-    void *node_ilist_r2,
+    void *node_ilist_count,
     int k,
     size_t blocksize_fill,
-    size_t blocksize_sort,
     float boxsize,
     bool sort_ilist,
     int size_parents,
-    int size_nodes,
-    size_t node_ilist_size
+    int size_nodes
 );
 template <int dim, typename tvec>
-static std::string KnnNode2NodeDispatchWrapper(
+static std::string KnnNode2NodeCountDispatchWrapper(
     cudaStream_t stream,
     const void *parent_ilist_spl,
     const void *parent_ilist_ioth,
@@ -288,19 +284,15 @@ static std::string KnnNode2NodeDispatchWrapper(
     const void *nodes,
     const void *nodes_npart,
     void *node_rmax2,
-    void *node_ilist_spl,
-    void *node_ilist_ioth,
-    void *node_ilist_r2,
+    void *node_ilist_count,
     int k,
     size_t blocksize_fill,
-    size_t blocksize_sort,
     float boxsize,
     bool sort_ilist,
     int size_parents,
-    int size_nodes,
-    size_t node_ilist_size
+    int size_nodes
 ) {
-    return KnnNode2Node<dim, tvec>(
+    return KnnNode2NodeCount<dim, tvec>(
         stream,
         reinterpret_cast<const int32_t *>(parent_ilist_spl),
         reinterpret_cast<const int32_t *>(parent_ilist_ioth),
@@ -309,21 +301,17 @@ static std::string KnnNode2NodeDispatchWrapper(
         reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
         reinterpret_cast<const int32_t *>(nodes_npart),
         reinterpret_cast<float *>(node_rmax2),
-        reinterpret_cast<int32_t *>(node_ilist_spl),
-        reinterpret_cast<int32_t *>(node_ilist_ioth),
-        reinterpret_cast<float *>(node_ilist_r2),
+        reinterpret_cast<int32_t *>(node_ilist_count),
         k,
         blocksize_fill,
-        blocksize_sort,
         boxsize,
         sort_ilist,
         size_parents,
-        size_nodes,
-        node_ilist_size
+        size_nodes
     );
 }
 
-ffi::Error KnnNode2NodeFFIHost(
+ffi::Error KnnNode2NodeCountFFIHost(
     cudaStream_t stream,
     ffi::AnyBuffer parent_ilist_spl,
     ffi::AnyBuffer parent_ilist_ioth,
@@ -332,64 +320,60 @@ ffi::Error KnnNode2NodeFFIHost(
     ffi::AnyBuffer nodes,
     ffi::AnyBuffer nodes_npart,
     ffi::Result<ffi::AnyBuffer> node_rmax2,
-    ffi::Result<ffi::AnyBuffer> node_ilist_spl,
-    ffi::Result<ffi::AnyBuffer> node_ilist_ioth,
-    ffi::Result<ffi::AnyBuffer> node_ilist_r2,
+    ffi::Result<ffi::AnyBuffer> node_ilist_count,
     int k,
     size_t blocksize_fill,
-    size_t blocksize_sort,
     float boxsize,
     bool sort_ilist,
     int dim
 ) {
     int size_parents = parent_spl.element_count() - 1;
     int size_nodes = nodes_npart.element_count();
-    size_t node_ilist_size = node_ilist_ioth->element_count();
 
     DT tvec = nodes.element_type();
 
     // We have template parameters, so we need to instantiate all valid templates.
     // We select a function pointer through a map with a stable, type-erased signature.
     using TTuple = std::tuple<int, DT>;
-    using TFunc = KnnNode2NodeDispatchFn;
+    using TFunc = KnnNode2NodeCountDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
         {{2, DT::F32},
-            &KnnNode2NodeDispatchWrapper<2, float>},
+            &KnnNode2NodeCountDispatchWrapper<2, float>},
         {{2, DT::F64},
-            &KnnNode2NodeDispatchWrapper<2, double>},
+            &KnnNode2NodeCountDispatchWrapper<2, double>},
         {{3, DT::F32},
-            &KnnNode2NodeDispatchWrapper<3, float>},
+            &KnnNode2NodeCountDispatchWrapper<3, float>},
         {{3, DT::F64},
-            &KnnNode2NodeDispatchWrapper<3, double>},
+            &KnnNode2NodeCountDispatchWrapper<3, double>},
         {{4, DT::F32},
-            &KnnNode2NodeDispatchWrapper<4, float>},
+            &KnnNode2NodeCountDispatchWrapper<4, float>},
         {{4, DT::F64},
-            &KnnNode2NodeDispatchWrapper<4, double>},
+            &KnnNode2NodeCountDispatchWrapper<4, double>},
         {{5, DT::F32},
-            &KnnNode2NodeDispatchWrapper<5, float>},
+            &KnnNode2NodeCountDispatchWrapper<5, float>},
         {{5, DT::F64},
-            &KnnNode2NodeDispatchWrapper<5, double>},
+            &KnnNode2NodeCountDispatchWrapper<5, double>},
         {{6, DT::F32},
-            &KnnNode2NodeDispatchWrapper<6, float>},
+            &KnnNode2NodeCountDispatchWrapper<6, float>},
         {{6, DT::F64},
-            &KnnNode2NodeDispatchWrapper<6, double>},
+            &KnnNode2NodeCountDispatchWrapper<6, double>},
         {{7, DT::F32},
-            &KnnNode2NodeDispatchWrapper<7, float>},
+            &KnnNode2NodeCountDispatchWrapper<7, float>},
         {{7, DT::F64},
-            &KnnNode2NodeDispatchWrapper<7, double>},
+            &KnnNode2NodeCountDispatchWrapper<7, double>},
         {{8, DT::F32},
-            &KnnNode2NodeDispatchWrapper<8, float>},
+            &KnnNode2NodeCountDispatchWrapper<8, float>},
         {{8, DT::F64},
-            &KnnNode2NodeDispatchWrapper<8, double>},
+            &KnnNode2NodeCountDispatchWrapper<8, double>},
         {{9, DT::F32},
-            &KnnNode2NodeDispatchWrapper<9, float>},
+            &KnnNode2NodeCountDispatchWrapper<9, float>},
         {{9, DT::F64},
-            &KnnNode2NodeDispatchWrapper<9, double>},
+            &KnnNode2NodeCountDispatchWrapper<9, double>},
         {{10, DT::F32},
-            &KnnNode2NodeDispatchWrapper<10, float>},
+            &KnnNode2NodeCountDispatchWrapper<10, float>},
         {{10, DT::F64},
-            &KnnNode2NodeDispatchWrapper<10, double>}
+            &KnnNode2NodeCountDispatchWrapper<10, double>}
     };
 
     const TTuple key = TTuple(dim, tvec);
@@ -398,7 +382,7 @@ ffi::Error KnnNode2NodeFFIHost(
     if (it == instance_map.end()) {
         return ffi::Error::Internal(
             "\nUnsupported template parameter combination for (dim, tvec)"
-            " in KnnNode2NodeFFIHost -- Only supporting:\n"
+            " in KnnNode2NodeCountFFIHost -- Only supporting:\n"
             "(2, float), "
             "(2, double), "
             "(3, float), "
@@ -419,7 +403,7 @@ ffi::Error KnnNode2NodeFFIHost(
             "(10, double)"
         );
     }
-    KnnNode2NodeDispatchFn instance = it->second;
+    KnnNode2NodeCountDispatchFn instance = it->second;
 
     // Now call our function
     std::string result = instance(
@@ -431,10 +415,222 @@ ffi::Error KnnNode2NodeFFIHost(
         nodes.untyped_data(),
         nodes_npart.untyped_data(),
         node_rmax2->untyped_data(),
-        node_ilist_spl->untyped_data(),
+        node_ilist_count->untyped_data(),
+        k,
+        blocksize_fill,
+        boxsize,
+        sort_ilist,
+        size_parents,
+        size_nodes
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    KnnNode2NodeCountFFI,
+    KnnNode2NodeCountFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_ioth */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_r2 */
+        .Arg<ffi::AnyBuffer>() /* parent_spl */
+        .Arg<ffi::AnyBuffer>() /* nodes */
+        .Arg<ffi::AnyBuffer>() /* nodes_npart */
+        .Ret<ffi::AnyBuffer>() /* node_rmax2 */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_count */
+        .Attr<int>("k")
+        .Attr<size_t>("blocksize_fill")
+        .Attr<float>("boxsize")
+        .Attr<bool>("sort_ilist")
+        .Attr<int>("dim"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: KnnNode2NodeInsert                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using KnnNode2NodeInsertDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_ilist_r2,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_rmax2,
+    const void *node_ilist_spl,
+    void *node_ilist_ioth,
+    void *node_ilist_r2,
+    size_t blocksize_fill,
+    size_t blocksize_sort,
+    float boxsize,
+    bool sort_ilist,
+    int size_parents,
+    int size_nodes,
+    size_t node_ilist_size
+);
+template <int dim, typename tvec>
+static std::string KnnNode2NodeInsertDispatchWrapper(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_ilist_r2,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_rmax2,
+    const void *node_ilist_spl,
+    void *node_ilist_ioth,
+    void *node_ilist_r2,
+    size_t blocksize_fill,
+    size_t blocksize_sort,
+    float boxsize,
+    bool sort_ilist,
+    int size_parents,
+    int size_nodes,
+    size_t node_ilist_size
+) {
+    return KnnNode2NodeInsert<dim, tvec>(
+        stream,
+        reinterpret_cast<const int32_t *>(parent_ilist_spl),
+        reinterpret_cast<const int32_t *>(parent_ilist_ioth),
+        reinterpret_cast<const float *>(parent_ilist_r2),
+        reinterpret_cast<const int32_t *>(parent_spl),
+        reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
+        reinterpret_cast<const float *>(node_rmax2),
+        reinterpret_cast<const int32_t *>(node_ilist_spl),
+        reinterpret_cast<int32_t *>(node_ilist_ioth),
+        reinterpret_cast<float *>(node_ilist_r2),
+        blocksize_fill,
+        blocksize_sort,
+        boxsize,
+        sort_ilist,
+        size_parents,
+        size_nodes,
+        node_ilist_size
+    );
+}
+
+ffi::Error KnnNode2NodeInsertFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer parent_ilist_spl,
+    ffi::AnyBuffer parent_ilist_ioth,
+    ffi::AnyBuffer parent_ilist_r2,
+    ffi::AnyBuffer parent_spl,
+    ffi::AnyBuffer nodes,
+    ffi::AnyBuffer node_rmax2,
+    ffi::AnyBuffer node_ilist_spl,
+    ffi::Result<ffi::AnyBuffer> node_ilist_ioth,
+    ffi::Result<ffi::AnyBuffer> node_ilist_r2,
+    size_t blocksize_fill,
+    size_t blocksize_sort,
+    float boxsize,
+    bool sort_ilist,
+    int dim
+) {
+    int size_parents = parent_spl.element_count() - 1;
+    int size_nodes = node_rmax2.element_count();
+    size_t node_ilist_size = node_ilist_ioth->element_count();
+
+    DT tvec = nodes.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = KnnNode2NodeInsertDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &KnnNode2NodeInsertDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &KnnNode2NodeInsertDispatchWrapper<10, double>}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in KnnNode2NodeInsertFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    KnnNode2NodeInsertDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        parent_ilist_spl.untyped_data(),
+        parent_ilist_ioth.untyped_data(),
+        parent_ilist_r2.untyped_data(),
+        parent_spl.untyped_data(),
+        nodes.untyped_data(),
+        node_rmax2.untyped_data(),
+        node_ilist_spl.untyped_data(),
         node_ilist_ioth->untyped_data(),
         node_ilist_r2->untyped_data(),
-        k,
         blocksize_fill,
         blocksize_sort,
         boxsize,
@@ -458,8 +654,8 @@ ffi::Error KnnNode2NodeFFIHost(
 }
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
-    KnnNode2NodeFFI,
-    KnnNode2NodeFFIHost,
+    KnnNode2NodeInsertFFI,
+    KnnNode2NodeInsertFFIHost,
     ffi::Ffi::Bind()
         .Ctx<ffi::PlatformStream<cudaStream_t>>()
         .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
@@ -467,12 +663,10 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Arg<ffi::AnyBuffer>() /* parent_ilist_r2 */
         .Arg<ffi::AnyBuffer>() /* parent_spl */
         .Arg<ffi::AnyBuffer>() /* nodes */
-        .Arg<ffi::AnyBuffer>() /* nodes_npart */
-        .Ret<ffi::AnyBuffer>() /* node_rmax2 */
-        .Ret<ffi::AnyBuffer>() /* node_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* node_rmax2 */
+        .Arg<ffi::AnyBuffer>() /* node_ilist_spl */
         .Ret<ffi::AnyBuffer>() /* node_ilist_ioth */
         .Ret<ffi::AnyBuffer>() /* node_ilist_r2 */
-        .Attr<int>("k")
         .Attr<size_t>("blocksize_fill")
         .Attr<size_t>("blocksize_sort")
         .Attr<float>("boxsize")
@@ -556,6 +750,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 
 NB_MODULE(ffi_knn, m) {
     m.def("KnnLeaf2Leaf", []() { return EncapsulateFfiCall(&KnnLeaf2LeafFFI); });
-    m.def("KnnNode2Node", []() { return EncapsulateFfiCall(&KnnNode2NodeFFI); });
+    m.def("KnnNode2NodeCount", []() { return EncapsulateFfiCall(&KnnNode2NodeCountFFI); });
+    m.def("KnnNode2NodeInsert", []() { return EncapsulateFfiCall(&KnnNode2NodeInsertFFI); });
     m.def("SegmentSort", []() { return EncapsulateFfiCall(&SegmentSortFFI); });
 }

@@ -20,7 +20,8 @@ from .stats import stats_callback, AllocStats, InteractionStats
 
 from jztree_cuda import ffi_knn
 jax.ffi.register_ffi_target("KnnLeaf2Leaf", ffi_knn.KnnLeaf2Leaf(), platform="CUDA")
-jax.ffi.register_ffi_target("KnnNode2Node", ffi_knn.KnnNode2Node(), platform="CUDA")
+jax.ffi.register_ffi_target("KnnNode2NodeCount", ffi_knn.KnnNode2NodeCount(), platform="CUDA")
+jax.ffi.register_ffi_target("KnnNode2NodeInsert", ffi_knn.KnnNode2NodeInsert(), platform="CUDA")
 jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA")
 
 # ------------------------------------------------------------------------------------------------ #
@@ -92,30 +93,35 @@ def _knn_node2node_ilist(
 
     size = len(node_data.bounds)
 
-    outputs = (
+    # Two kernels: count the interactions per node, then insert them at the offsets of a prefix
+    # sum in JAX. The allocation is checked in between, so no kernel can run out of space.
+    dim = np.int32(node_data.bounds.shape[-1] // 2)
+    radii, counts = jax.ffi.ffi_call("KnnNode2NodeCount", (
         jax.ShapeDtypeStruct((size,), jnp.float32), # radii buffer (temporary)
-        jax.ShapeDtypeStruct((size+1,), jnp.int32), # ilist splits
-        jax.ShapeDtypeStruct((ilist.size(),), jnp.int32), # ilist
-        jax.ShapeDtypeStruct((ilist.size(),), jnp.float32) # ilist radii
-    )
-
-    radii, ispl, il, ilr2 = jax.ffi.ffi_call("KnnNode2Node", outputs)(
+        jax.ShapeDtypeStruct((size+1,), jnp.int32), # interactions per node (shifted by one)
+    ))(
         ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_data.bounds, nodes_npart,
-        k=np.int32(k), blocksize_fill=np.uint64(32), blocksize_sort=np.uint64(64),
-        boxsize=np.float32(boxsize), sort_ilist=sort_ilist,
-        dim=np.int32(node_data.bounds.shape[-1] // 2)
+        k=np.int32(k), blocksize_fill=np.uint64(32), boxsize=np.float32(boxsize),
+        sort_ilist=sort_ilist, dim=dim
     )
-
     # Mark as varying per process if input is varying
-    radii, ispl, il, ilr2 = jax.tree.map(
-        lambda x: pcast_like(x, spl_parent), (radii, ispl, il, ilr2)
-    )
+    radii, counts = jax.tree.map(lambda x: pcast_like(x, spl_parent), (radii, counts))
+    ispl = jnp.cumsum(counts, dtype=jnp.int32)
 
-    ispl = ispl + raise_if(ispl[-1] > il.size,
+    ispl = ispl + raise_if(ispl[-1] > ilist.size(),
         "The interaction list allocation is too small. (need: {n1}, have: {n2})\n"
         "Hint: increase alloc_fac_ilist at least by a factor of {ratio:.1f}",
-        n1=ispl[-1], n2=il.size, ratio=ispl[-1]/il.size
+        n1=ispl[-1], n2=ilist.size(), ratio=ispl[-1]/ilist.size()
     )
+    il, ilr2 = jax.ffi.ffi_call("KnnNode2NodeInsert", (
+        jax.ShapeDtypeStruct((ilist.size(),), jnp.int32), # ilist
+        jax.ShapeDtypeStruct((ilist.size(),), jnp.float32) # ilist radii
+    ))(
+        ilist_ispl, ilist_isrc, ilist.rad2, spl_parent, node_data.bounds, radii, ispl,
+        blocksize_fill=np.uint64(32), blocksize_sort=np.uint64(64),
+        boxsize=np.float32(boxsize), sort_ilist=sort_ilist, dim=dim
+    )
+    il, ilr2 = jax.tree.map(lambda x: pcast_like(x, spl_parent), (il, ilr2))
 
     stats_callback("allocation", AllocStats.record_filled_interactions, ispl[-1], il.size)
     stats_callback(

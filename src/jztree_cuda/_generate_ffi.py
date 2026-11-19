@@ -34,7 +34,7 @@ def add_dim_dtype_templates(func, buf_from, dimensions=dimensions, pos_types=flo
 
 functions = parse.get_functions_from_file(
     str(HERE / "knn.cuh"),
-    names=["KnnLeaf2Leaf", "KnnNode2Node", "SegmentSort"],
+    names=["KnnLeaf2Leaf", "KnnNode2NodeCount", "KnnNode2NodeInsert", "SegmentSort"],
     only_kernels=False
 )
 
@@ -44,11 +44,16 @@ functions["KnnLeaf2Leaf"].par["size_part_query"].expression = "xQ.dimensions()[0
 functions["KnnLeaf2Leaf"].par["size_rad"].expression = "knn_rad->element_count()"
 functions["KnnLeaf2Leaf"].par["size_id"].expression = "knn_id->element_count()"
 
-add_dim_dtype_templates(functions["KnnNode2Node"], "nodes", knn_dim, knn_types)
-functions["KnnNode2Node"].template_par["dim"].expression = None
-functions["KnnNode2Node"].par["size_parents"].expression = "parent_spl.element_count() - 1"
-functions["KnnNode2Node"].par["size_nodes"].expression = "nodes_npart.element_count()"
-functions["KnnNode2Node"].par["node_ilist_size"].expression = "node_ilist_ioth->element_count()"
+add_dim_dtype_templates(functions["KnnNode2NodeCount"], "nodes", knn_dim, knn_types)
+functions["KnnNode2NodeCount"].template_par["dim"].expression = None
+functions["KnnNode2NodeCount"].par["size_parents"].expression = "parent_spl.element_count() - 1"
+functions["KnnNode2NodeCount"].par["size_nodes"].expression = "nodes_npart.element_count()"
+
+add_dim_dtype_templates(functions["KnnNode2NodeInsert"], "nodes", knn_dim, knn_types)
+functions["KnnNode2NodeInsert"].template_par["dim"].expression = None
+functions["KnnNode2NodeInsert"].par["size_parents"].expression = "parent_spl.element_count() - 1"
+functions["KnnNode2NodeInsert"].par["size_nodes"].expression = "node_rmax2.element_count()"
+functions["KnnNode2NodeInsert"].par["node_ilist_size"].expression = "node_ilist_ioth->element_count()"
 
 functions["SegmentSort"].par["size_segs"].expression = "spl.element_count() - 1"
 functions["SegmentSort"].par["size_keys"].expression = "key.element_count()"
@@ -65,15 +70,20 @@ gen.generate_ffi_module_file(
 
 functions = parse.get_functions_from_file(
     str(HERE / "fof.cuh"),
-    names=["FofNode2Node", "FofLeaf2Leaf", "InsertLinks", "NodeToChildLabel"],
+    names=["FofNode2NodeCount", "FofNode2NodeInsert", "FofLeaf2Leaf", "InsertLinks",
+           "NodeToChildLabel"],
     only_kernels=False
 )
 
-add_dim_dtype_templates(functions["FofNode2Node"], "nodes", fof_dim, fof_types)
-functions["FofNode2Node"].template_par["dim"].expression = None # need explicit input
-functions["FofNode2Node"].par["size_parent"].expression = "parent_spl.element_count() - 1"
-functions["FofNode2Node"].par["size_node"].expression = "node_igroup->element_count()"
-functions["FofNode2Node"].par["size_node_ilist"].expression = "node_ilist->element_count()"
+add_dim_dtype_templates(functions["FofNode2NodeCount"], "nodes", fof_dim, fof_types)
+functions["FofNode2NodeCount"].template_par["dim"].expression = None # need explicit input
+functions["FofNode2NodeCount"].par["size_parent"].expression = "parent_spl.element_count() - 1"
+functions["FofNode2NodeCount"].par["size_node"].expression = "node_igroup->element_count()"
+
+add_dim_dtype_templates(functions["FofNode2NodeInsert"], "nodes", fof_dim, fof_types)
+functions["FofNode2NodeInsert"].template_par["dim"].expression = None
+functions["FofNode2NodeInsert"].par["size_parent"].expression = "parent_spl.element_count() - 1"
+functions["FofNode2NodeInsert"].par["size_node_ilist"].expression = "node_ilist->element_count()"
 
 add_dim_dtype_templates(functions["FofLeaf2Leaf"], "pos", fof_dim, fof_types)
 functions["FofLeaf2Leaf"].par["size_leaves"].expression = "spl.element_count() - 1"
