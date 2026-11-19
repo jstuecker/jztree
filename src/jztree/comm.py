@@ -498,11 +498,20 @@ def all_to_all_request_children(
     # fill a continous buffer with the requested data
     node_sizes = (spl[1:] - spl[:-1])[indices]
     out_node_spl = cumsum_starting_with_zero(node_sizes)
+    child_dev_spl = out_node_spl[dev_spl]
+    if verify:
+        # The send buffer has the size of the output buffer. A rank whose children are requested
+        # by many ranks may need to send more than that, which would silently drop the last
+        # children (its own ones come last).
+        need = child_dev_spl[-1]
+        child_dev_spl = child_dev_spl + raise_if(need > size,
+            "The sending buffer is too small (need: {need}, have: {have})",
+            need=need, have=size, fix=fix_child
+        )
     child_inode = inverse_of_splits(out_node_spl, size)
     child_inode_offset = jnp.arange(size, dtype=jnp.int32) - out_node_spl[child_inode]
     child_id = spl[indices[child_inode]] + child_inode_offset
     child_data = tree_map_by_len(lambda xi: xi[child_id],  data, pytree_len(data))
-    child_dev_spl = out_node_spl[dev_spl]
 
     # send back the node_sizes so the receiver knows where each node starts
     node_sizes, node_dev_spl = all_to_all_with_splits(

@@ -35,6 +35,12 @@
 
 ### Fixes and compatibility
 
+* Fix silently wrong multi-GPU results (seen in FoF, possible in kNN) in a niche case that also
+  affects version 1.1: if many ranks request particles or nodes from the same rank, it may need
+  to send more of them than its padded arrays can hold. The surplus was silently replaced by
+  copies of another particle, which could merge isolated particles into groups (e.g. a Gaussian
+  distribution on 8 GPUs with little padding). This now raises an allocation error whose fix is
+  more padding (or `alloc_fac_nodes` for nodes).
 * Fix leaf detection for trees with several particle types (kNN with separate query
   points): the leaf-boundary kernel miscounted the particles of each type, which created
   unnecessary leaf splits and, in other cases, leaves above `max_leaf_size`. The hierarchy

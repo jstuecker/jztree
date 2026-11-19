@@ -36,8 +36,10 @@ ones; see the :doc:`changelog <changelog>` for all details.
 * **Interface changes:** shard-map arguments are keyword-only, and configs distinguish static
   compilation choices from runtime values; use the supplied ``.jit`` / ``.smap`` helpers
   instead of relying on hashing whole configs. kNN can return only the requested outputs.
-* **Bug fixes:** kNN with separate query points could return wrong neighbours due to a
-  leaf-detection bug, now fixed.
+* **Bug fixes:** in a niche multi-GPU case (many ranks requesting particles from the same
+  rank, e.g. a Gaussian distribution on 8 GPUs with little padding), version 1.1 could
+  silently return wrong FoF groups; this now raises an allocation error. kNN with separate
+  query points could return wrong neighbours due to a leaf-detection bug, now fixed.
 
 Related projects
 ----------------

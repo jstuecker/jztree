@@ -95,7 +95,8 @@ def test_distr_fixes():
     assert jnp.all(inn == inn_ref)
     assert jnp.allclose(rnn, rnn_ref)
 
-    cfg = FofConfig(alloc_fac_ilist=8., alloc_fac_distr_links=0.001)
+    # extra_pad_fac=0: on many ranks the padding may need to grow as well
+    cfg = FofConfig(alloc_fac_ilist=8., alloc_fac_distr_links=0.001, extra_pad_fac=0.)
     fixes = []
     def f(cfg):
         fixes.append(cfg)
