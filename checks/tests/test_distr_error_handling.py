@@ -103,3 +103,33 @@ def test_distr_fixes():
     (partz, igroup), cfg = jz.run_with_fixes(f, cfg, verbose=False)
     assert len(fixes) > 1, "expected at least one failed attempt"
     compare_fof(partz, igroup)
+
+def test_distr_padding():
+    """Inputs with too little padding: without extra_pad_fac the fix explains what to do, with
+    it the padding grows automatically and input-ordered outputs keep the input length."""
+    part_ref = ics.uniform_particles.smap(mesh, jit=True)(1000000, npad=400000)
+    rnn_ref, inn_ref = distr_knn(part_ref, knn_cfg())
+    # Same positions, but almost no padding (none at all is rejected at trace time)
+    part = ics.uniform_particles.smap(mesh, jit=True)(1000000, npad=100)
+
+    if ndev > 1:
+        with pytest.raises(RuntimeError) as err:
+            distr_knn(part, knn_cfg())[0].block_until_ready()
+        assert "padding" in check_info(err.value).suggest_fixes()
+        with pytest.raises(ValueError, match="extra_pad_fac"):
+            jz.apply_fix(knn_cfg(), err.value)
+
+    pads = []
+    def f(cfg):
+        pads.append(cfg.extra_pad_fac)
+        return distr_knn(part, cfg)
+    (rnn, inn), cfg = jz.run_with_fixes(f, knn_cfg(extra_pad_fac=0.001), verbose=False)
+    assert rnn.shape == rnn_ref.shape
+    assert jnp.all(inn == inn_ref)
+    assert ndev == 1 or len(pads) > 1, "expected at least one failed attempt"
+
+    # FoF uses the same mechanism; the z-ordered outputs have the padded length
+    (partz, igroup), cfg = jz.run_with_fixes(
+        lambda c: gaussian_fof(c, npad=100), FofConfig(extra_pad_fac=0.001), verbose=False
+    )
+    compare_fof(partz, igroup)

@@ -1,3 +1,4 @@
+import math
 from jztree.jax_ext import jitable
 from typing import Literal
 from dataclasses import dataclass, field, replace
@@ -149,6 +150,16 @@ def pad_particles(part: Pos, num: int,  float_val:float = jnp.nan, int_val: int 
         return jnp.pad(xi, [(0, num)] + [(0,0)]*(xi.ndim - 1), constant_values=val)
 
     return tree_map_by_len(pad, part, len(part.pos))
+
+def pad_particles_by_fraction(part: Pos | jax.Array, frac: float):
+    """Pads particle data (or a position array) by ceil(frac * length) entries.
+
+    Positions are padded with NaN, which marks the extra entries as invalid for arrays without a
+    .num attribute."""
+    num = math.ceil(len(get_pos(part)) * frac)
+    if isinstance(part, jax.Array):
+        return jnp.pad(part, [(0, num), (0, 0)], constant_values=jnp.nan) if num > 0 else part
+    return pad_particles(part, num)
 
 def squeeze_any(data, size, num, ntot):
     with jax.enable_x64():

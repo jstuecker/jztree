@@ -184,7 +184,8 @@ def raise_if(pred, msg, *fmt_args, fix: str | None = None, max_trace_depth=8, **
         names.append("__ratio__")
         if fix == "padding":
             msg += ("\nFix: increase the length of the particle arrays per rank by a factor >= "
-                    "{__ratio__} (pad the input particles more)")
+                    "{__ratio__}: pad the input particles more, or set extra_pad_fac on the config "
+                    "of the called function (jz.apply_fix(cfg, error))")
         else:
             msg += f"\nFix: increase {fix} by a factor >= {{__ratio__}} (jz.apply_fix(cfg, error))"
 
@@ -282,9 +283,9 @@ def apply_fix(cfg: _Config, error: BaseException, margin: float = 0.1,
               verbose: bool = True) -> _Config:
     """Return a copy of cfg with the field that caused error increased by need/have * (1+margin).
 
-    The field is searched by name in cfg and its nested configs. Too little padding of the inputs
-    cannot be fixed in a config. Raises error again if it is not a failed check, and ValueError if
-    the check cannot be fixed in cfg.
+    The field is searched by name in cfg and its nested configs. Too little padding increases
+    ``extra_pad_fac`` (kNN, FoF), which pads the inputs internally. Raises error again if it is
+    not a failed check, and ValueError if the check cannot be fixed in cfg.
     """
     info = check_info(error)
     if info is None:
@@ -292,13 +293,16 @@ def apply_fix(cfg: _Config, error: BaseException, margin: float = 0.1,
     fac = info.suggest_fixes(margin)[info.fix]
     need, have = info.values["need"], info.values["have"]
     where = "" if info.rank is None else f", rank {info.rank}"
-    if info.fix == "padding":
-        raise ValueError(
-            f"The particle arrays are too small (need {need}, have {have} per rank{where}). "
-            f"Pad the input particles to a length >= {math.ceil(have * fac)} per rank."
-        ) from error
-    field = info.fix
+    field = "extra_pad_fac" if info.fix == "padding" else info.fix
     found = _find_fields(cfg, field)
+    if info.fix == "padding":
+        found = [(p, c) for p, c in found if getattr(c, field) is not None]  # None: no padding
+        if not found:
+            raise ValueError(
+                f"The particle arrays are too small (need {need}, have {have} per rank{where}). "
+                f"Pad the input particles to a length >= {math.ceil(have * fac)} per rank, or "
+                f"set extra_pad_fac (e.g. 0.1) on the config of the called function (kNN, FoF)."
+            ) from error
     if len(found) != 1:
         raise ValueError(
             f"The check requires an increase of {info.fix} by a factor {fac:.4g}, but the given "
@@ -307,7 +311,7 @@ def apply_fix(cfg: _Config, error: BaseException, margin: float = 0.1,
 
     path, c = found[0]
     old = getattr(c, field)
-    new = old * fac
+    new = (1. + old) * fac - 1. if info.fix == "padding" else old * fac
     if verbose:
         print(f"jztree: {path}.{field}: {old:.4g} -> {new:.4g} (need {need}, have {have}{where})")
     return _replace_at(cfg, path, field, new)

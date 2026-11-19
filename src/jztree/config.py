@@ -50,6 +50,11 @@ class FofConfig:
     alloc_fac_ilist: float = static_field(default=32.)
     alloc_fac_distr_links: float = static_field(default=0.01)
 
+    # Multi-GPU only: pad the particle inputs internally by this fraction of their length per rank
+    # (None: no internal padding; the inputs must then be padded by the caller). Convenient, but
+    # costs a copy of the particles; padding the inputs in advance saves memory.
+    extra_pad_fac: float | None = static_field(default=None)
+
     tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,
         coarse_fac = 8.,
@@ -67,6 +72,11 @@ class KNNConfig:
     # interaction beyond the current kth radius. False keeps the insertion order and only skips
     # far interactions (same results, more work); mainly useful for A/B comparisons.
     sort_ilist: bool = static_field(default=True)
+
+    # Multi-GPU only: pad the particle inputs internally by this fraction of their length per rank
+    # (None: no internal padding; the inputs must then be padded by the caller). Convenient, but
+    # costs a copy of the particles; padding the inputs in advance saves memory.
+    extra_pad_fac: float | None = static_field(default=None)
 
     tree: TreeConfig = field(default_factory=lambda: TreeConfig(
         max_leaf_size = 48,

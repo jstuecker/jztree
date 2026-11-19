@@ -10,6 +10,7 @@ from jax.sharding import PartitionSpec as P
 from .config import FofConfig, FofCatalogueConfig
 from .data import Label, Link, FofNodeData, ParticleData, FofCatalogue, InteractionList
 from .data import PackedArray, TreeHierarchy, Pos, get_num, verify_ilist, get_pos
+from .data import pad_particles_by_fraction
 from .tools import inverse_of_splits, cumsum_starting_with_zero, offset_sum, div_ceil
 from .tools import bucket_prefix_sum, masked_to_dense
 from .tree import zsort, grouped_dense_interaction_list, build_tree_hierarchy
@@ -881,7 +882,8 @@ def distr_fof_labels(
             interface
         rlink: (absolute) linking length
         boxsize: if provided, distances use periodic wrapping
-        cfg: controls low-level details
+        cfg: controls low-level details. With ``cfg.extra_pad_fac``, part is padded internally
+            and the z-ordered outputs have the padded length.
         th: May be provided to skip building a new tree-hierarchy inside of this function.
             See :func:`jztree.tree.zsort_and_tree`. If this argument is provided, particles 
             are assumed to be already in z-order.
@@ -896,6 +898,8 @@ def distr_fof_labels(
     rank, ndev, axis_name = get_rank_info()
 
     if th is None:
+        if cfg.extra_pad_fac is not None:
+            part = pad_particles_by_fraction(part, cfg.extra_pad_fac)
         partz, th = zsort_and_tree(part, cfg.tree)
     else:
         partz = part # assume z-sorted
@@ -935,7 +939,8 @@ def fof_and_catalogue(
             and may optionally contain additional elments as in 
             :class:`jztree.data.ParticleData` for calculating additional data in the
             catalogue. For multi-GPU, particles need to be padded to allow space for
-            communication.
+            communication, or ``cfg.extra_pad_fac`` set (the FoF-ordered output particles then
+            have the padded length).
         rlink: (absolute) linking length
         boxsize: if provided, distances use periodic wrapping
         cfg: controls low-level details
@@ -953,6 +958,9 @@ def fof_and_catalogue(
         partz, igroup = fof_labels(part, rlink=rlink, th=th, boxsize=boxsize, cfg=cfg)
         partf, counts = _fof_order(igroup, partz)
     else:
+        if th is None and cfg.extra_pad_fac is not None:
+            part = pad_particles_by_fraction(part, cfg.extra_pad_fac)
+            cfg = replace(cfg, extra_pad_fac=None) # padded once, here
         partz, labels = distr_fof_labels(part, rlink=rlink, boxsize=boxsize, cfg=cfg, th=th)
         partf, counts = _distr_fof_order(labels, partz)
     

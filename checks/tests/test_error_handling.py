@@ -109,11 +109,16 @@ def test_padding_fix():
     with pytest.raises(RuntimeError) as err:
         jax.jit(lambda n: raise_if(n > 100, "particles (need: {need}, have: {have})",
                                    need=n, have=100, fix="padding"))(jnp.int32(150)).block_until_ready()
-    assert "pad the input particles more" in str(err.value)
+    assert "pad the input particles more, or set extra_pad_fac" in str(err.value)
     assert check_info(err.value).suggest_fixes(margin=0.) == {"padding": pytest.approx(1.5)}
+
+    # Without internal padding, the user is told what to do
     for cfg in (KNNConfig(), FofConfig(), TreeConfig()):
-        with pytest.raises(ValueError, match="length >= 165 per rank"):
+        with pytest.raises(ValueError, match="length >= 165 per rank, or set extra_pad_fac"):
             apply_fix(cfg, err.value, margin=0.1)
+    # With internal padding, the array length (1 + extra_pad_fac) grows by the factor
+    new = apply_fix(KNNConfig(extra_pad_fac=0.2), err.value, margin=0., verbose=False)
+    assert new.extra_pad_fac == pytest.approx(1.2 * 1.5 - 1)
 
 def test_run_with_fixes():
     calls = []

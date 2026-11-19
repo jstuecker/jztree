@@ -10,7 +10,7 @@ from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig
 from .data import KnnNodeData, InteractionList, PosId, TreeHierarchy, RankIdx
-from .data import Pos, RankIdx, get_pos, get_num, get_num_total
+from .data import Pos, RankIdx, get_pos, get_num, get_num_total, pad_particles_by_fraction
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
 from .tools import masked_inverse
@@ -259,7 +259,9 @@ def knn(
             list to origin tasks in distributed setups. Requires "reduce" inside of 
             :paramref:`result`.
         output_order: May be "input" or "z".
-        cfg: Config object that controls lower-level details of the algorithm
+        cfg: Config object that controls lower-level details of the algorithm. With
+            ``cfg.extra_pad_fac`` (multi-GPU), the inputs are padded internally; outputs in input
+            order keep the input length, z-ordered outputs have the padded length.
     Returns:
         Requested results, or a tuple when multiple result keys are selected.
         The default is (rnn, inn), containing neighbour radii and indices.
@@ -289,6 +291,14 @@ def knn(
 
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
+
+    # Optional internal padding (only needed for exchanging particles between ranks)
+    extra_pad = in_smap and th is None and cfg.extra_pad_fac is not None
+    size_query = len(get_pos(part if part_query is None else part_query))
+    if extra_pad:
+        part = pad_particles_by_fraction(part, cfg.extra_pad_fac)
+        if part_query is not None:
+            part_query = pad_particles_by_fraction(part_query, cfg.extra_pad_fac)
 
     def init_origin(part):
         size = len(get_pos(part))
@@ -398,5 +408,7 @@ def knn(
         inverse = masked_inverse(idx, mask=jnp.arange(len(idx), dtype=idx.dtype) < num_origin_q)
 
         res = tree_map_by_len(lambda x: x[inverse], res, len(origin_q.idx))
+        if extra_pad: # remove the internal padding again
+            res = tree_map_by_len(lambda x: x[:size_query], res, len(origin_q.idx))
     
     return res

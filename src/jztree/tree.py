@@ -551,7 +551,8 @@ def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize:
     numtot = get_num_total(part)
     if numtot >= ndev*len(pos):
         raise ValueError(f"Particles ({numtot}/{ndev*len(pos)}) appear to be not padded... Please"
-                         " use jztree.data.pad_particles to leave some space for communication!")
+                         " use jztree.data.pad_particles to leave some space for communication,"
+                         " or set extra_pad_fac (e.g. 0.1) on the kNN/FoF config!")
     
     # Sample based domain decomposition
     key = jax.random.key(0)
