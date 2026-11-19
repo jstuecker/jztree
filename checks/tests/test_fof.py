@@ -60,7 +60,7 @@ def test_hfof_labels_camels(camels_positions):
 
     pos, boxsize = camels_positions
     rlink = 0.2 * boxsize / 256
-    cfg = FofConfig(tree=replace(TreeConfig(), alloc_fac_nodes=1.2))
+    cfg = FofConfig()
     _, igr_jz = fof_labels.jit(pos, rlink, boxsize=boxsize, cfg=cfg, output_order="input")
     igr_hfof = fof(pos, rlink, boxsize=boxsize)
     assert fof_is_superset(igr_hfof, igr_jz)
@@ -108,8 +108,7 @@ def test_fof_reference(dtype, dim, kind):
             pairs = pairs[(delta*delta).sum(axis=1) <= np.float32(radius*radius)]
         graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(pos), len(pos)))
         expected = canonical(connected_components(graph, directed=False)[1])
-        cfg = FofConfig(tree=replace(FofConfig().tree,
-            max_leaf_size=8, stop_coarsen=16, alloc_fac_nodes=2.), alloc_fac_ilist=256.)
+        cfg = FofConfig()
         _, labels = fof_labels.jit(jnp.asarray(pos), rlink=radius, boxsize=box,
                                   cfg=cfg, output_order='input')
         labels = np.asarray(labels)
@@ -140,8 +139,7 @@ def test_fof_catalogue(padded):
     part = ParticleData(pos=jnp.asarray(pos), mass=1., num=512, num_total=512)
     if padded:
         part = pad_particles(part, 128)
-    cfg = FofConfig(tree=replace(FofConfig().tree,
-        max_leaf_size=8, stop_coarsen=16, alloc_fac_nodes=2.))
+    cfg = FofConfig()
     _, labels = fof_labels.jit(part, rlink=.01, cfg=cfg, output_order='input')
     np.testing.assert_array_equal(canonical(np.asarray(labels)[:512]), np.repeat(np.arange(16)*32, 32))
     _, catalogue = fof_and_catalogue.jit(part, rlink=.01, cfg=cfg)
