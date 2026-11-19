@@ -19,6 +19,12 @@
 
 ### Fixes and compatibility
 
+* Fix leaf detection for trees with several particle types (kNN with separate query
+  points): the leaf-boundary kernel miscounted the particles of each type, which created
+  unnecessary leaf splits and, in other cases, leaves above `max_leaf_size`. The hierarchy
+  now also keeps every detected leaf boundary. Previously a leaf pair that merged to exactly
+  the maximum size could be dropped, removing a leaf from all interaction lists and returning
+  wrong neighbours. Regularization had hidden this.
 * Fix periodic differentiable kNN distances while keeping neighbour selection fixed.
 * Preserve FoF links involving wide source nodes and handle coincident particles
   with index-based topology tie-breaking.
