@@ -43,7 +43,7 @@ jit-recompilation if modified. The main reasons to pass non-default configuartio
 is if some allocation turned out too small, or to optimize memory usage.
 
 .. automodule:: jztree.config
-   :members: RegularizationConfig, TreeConfig, FofCatalogueConfig, FofConfig, KNNConfig
+   :members: RegularizationConfig, TreeConfig, FofCatalogueConfig, FofConfig, KNNConfig, QueryBallConfig
    :member-order: bysource
 
 jztree.data
@@ -98,22 +98,23 @@ packed indices and offsets. It includes all neighbours on the boundary,
 including self and coincident particles; it does not sort or return distances.
 For example::
 
+    cfg = jz.config.QueryBallConfig(alloc_fac_neighbours=64.)
     neighbours = jz.knn.query_ball.jit(
-        source_positions, query_radii, part_query=query_positions,
-        capacity_fac=64., boxsize=1.,
+        source_positions, query_radii, part_query=query_positions, boxsize=1., cfg=cfg,
     )
     # Outside jit: the source indices belonging to query i
     ids = neighbours.indices[neighbours.offsets[i]:neighbours.offsets[i + 1]]
 
-The index buffer has ``ceil(Nquery * capacity_fac)`` entries. Its valid length
-is ``offsets[-1]``; unused entries are -1. Capacity is shared across queries,
-so individual queries can exceed ``capacity_fac`` neighbours. Overflow raises
-an error rather than returning a truncated list. Inside ``jit``, consume the
+The index buffer has ``ceil(Nquery * cfg.alloc_fac_neighbours)`` entries. Its valid
+length is ``offsets[-1]``; unused entries are -1. Capacity is shared across queries,
+so individual queries can exceed ``alloc_fac_neighbours`` neighbours. Too little
+capacity raises a fixable error rather than returning a truncated list; see
+:doc:`error_handling` (``jz.apply_fix`` / ``jz.run_with_fixes``). Inside ``jit``, consume the
 fixed-size buffer with offsets/masks or a segmented operation; variable-length
 slicing still requires a static size.
 
 ``query_ball_reduction`` instead accumulates directly, without a neighbour-output
-buffer or ``capacity_fac``. It uses the same configurations and optional CUDA
+buffer. It uses the same configurations and optional CUDA
 VJPs as ``knn_reduction``::
 
     from jztree.neighbour_reductions import GaussianKDE
@@ -136,7 +137,8 @@ radii as a per-device array alongside query positions. Packed offsets address
 each device's own index buffer and include that device's final offset. Source
 indices are global input-order IDs; padded queries have empty segments. The
 output capacity applies on each device both before and after restoring input
-order; communication and traversal buffers retain their existing config limits.
+order. Like kNN, radius queries can pad multi-GPU inputs internally with
+``cfg.extra_pad_fac``.
 
 .. automodule:: jztree.knn
    :members: knn, knn_reduction, query_ball, query_ball_reduction, BallNeighbours

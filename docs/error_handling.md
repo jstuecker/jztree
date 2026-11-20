@@ -66,7 +66,8 @@ except RuntimeError as e:
     jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
 
 The value may also be in a nested configuration, e.g. `cfg.tree.alloc_fac_nodes`; `apply_fix`
-finds it by name. Errors that are not failed checks are raised again unchanged, and a
+finds it by name. Radius queries work the same way with `jz.config.QueryBallConfig`, whose
+`alloc_fac_neighbours` sets the capacity of the neighbour lists returned by `query_ball`. Errors that are not failed checks are raised again unchanged, and a
 `ValueError` is raised if the check has no automatic fix or the configuration does not contain
 the value.
 

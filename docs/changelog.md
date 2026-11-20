@@ -4,11 +4,13 @@
 
 ### Features and performance
 
-* Add `query_ball` with per-query radii, packed indices/offsets, shared
-  `capacity_fac` storage and inclusive boundary handling. Add
+* Add `query_ball` with per-query radii, packed indices/offsets and inclusive
+  boundary handling, configured by `QueryBallConfig`. Too little neighbour-list
+  capacity (`alloc_fac_neighbours`) raises a fixable error. Add
   `query_ball_reduction` for gather/scatter reductions without neighbour lists,
   including gradients of supplied radii, positions and fields.
-* Preserve tree domain endpoints when all particles fit in a single leaf.
+* Fix kNN for inputs that fit into a single leaf (the node allocation was too
+  small for one node per plane).
 
 * Add custom CUDA neighbour reductions through `knn_reduction`, avoiding full
   neighbour-list output arrays. Includes normalized gather/scatter kernel density

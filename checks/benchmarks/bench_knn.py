@@ -138,3 +138,57 @@ def bench_knn_dtype_dim(jax_bench, dim):
     with jax.enable_x64():
         pos = jax.random.uniform(jax.random.key(0), (N,dim), dtype=jnp.float64)
         jb.measure(fn_jit=jz.knn.knn.jit, part=pos, k=16, tag="double")
+
+
+def density_dispersion(moments):
+    rho = moments[:, 0]
+    mean = moments[:, 1:4] / rho[:, None]
+    variance = moments[:, 4] / rho - (mean*mean).sum(axis=1)
+    return jnp.stack((rho, jnp.maximum(variance, 0)), axis=1)
+
+
+def density_dispersion_reference(part, fields, k=64, mode='gather'):
+    """Explicit-neighbour reference using five mass-weighted velocity moments."""
+    rad, ids = jz.knn.knn(part, k=k)
+    h = rad[:, -1:]
+    q = rad / h
+    shape = jnp.where(q < .5, 1-6*q*q+6*q*q*q, 2*(1-q)**3)
+    w = jnp.where(q < 1., shape, 0.) * (8/jnp.pi) / h**3
+    if mode == 'gather':
+        moments = (w[..., None] * fields[ids]).sum(axis=1)
+    else:
+        moments = jnp.zeros_like(fields).at[ids.reshape(-1)].add(
+            (w[..., None]*fields[:, None]).reshape(-1, fields.shape[1]))
+    return density_dispersion(moments)
+
+
+def density_dispersion_cuda(part, fields, k=64, mode='gather'):
+    from jztree.neighbour_reductions import PolynomialKDE
+    return density_dispersion(jz.knn.knn_reduction(part, k=k,
+        reduction_type=PolynomialKDE(mode=mode), **{'query_fields' if mode == 'scatter' else 'source_fields': fields}))
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('mode', ['gather', 'scatter'])
+def bench_knn_reduction(jax_bench, mode):
+    npart = 1_000_000
+    pos = jax.random.uniform(jax.random.key(13), (npart, 3), dtype=jnp.float32)
+    vel = jax.random.normal(jax.random.key(14), (npart, 3), dtype=jnp.float32)
+    fields = jnp.concatenate((jnp.ones((npart, 1)), vel, (vel*vel).sum(axis=1, keepdims=True)), axis=1) / npart
+    jb = jax_bench(jit_rounds=20, jit_warmup=3)
+    for tag, fn in [('jax_neighbours', density_dispersion_reference), ('cuda_reduction', density_dispersion_cuda)]:
+        jb.measure(fn_jit=jax.jit(fn, static_argnames=('k', 'mode')),
+                   part=pos, fields=fields, k=64, mode=mode, tag=tag)
+
+
+@pytest.mark.shrink_in_quick(keep_index=1)
+@pytest.mark.parametrize("k", [16, 32, 64])
+def bench_query_ball(jax_bench, pos, k):
+    """Radius queries with a radius enclosing ~k neighbours on average (uniform positions)."""
+    from jztree.neighbour_reductions import GaussianKDE
+    radius = float((3*k / (4*jnp.pi*len(pos)))**(1/3))
+    jb = jax_bench(jit_rounds=20, jit_warmup=10)
+    jb.measure(fn_jit=jz.knn.query_ball.jit, part=pos, radius=radius,
+               cfg=jz.config.QueryBallConfig(alloc_fac_neighbours=4.*k), tag="lists")
+    jb.measure(fn_jit=jz.knn.query_ball_reduction.jit, part=pos, radius=radius,
+               reduction_type=GaussianKDE(), tag="gaussian_kde")
