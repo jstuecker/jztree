@@ -4,6 +4,23 @@
 
 ### Features and performance
 
+* Add `query_ball` with per-query radii, packed indices/offsets, shared
+  `capacity_fac` storage and inclusive boundary handling. Add
+  `query_ball_reduction` for gather/scatter reductions without neighbour lists,
+  including gradients of supplied radii, positions and fields.
+* Preserve tree domain endpoints when all particles fit in a single leaf.
+
+* Add custom CUDA neighbour reductions through `knn_reduction`, avoiding full
+  neighbour-list output arrays. Includes normalized gather/scatter kernel density
+  estimates, independent source/query fields and implicit unit weights. Includes
+  a truncated Gaussian density example with optional scalar weights, their
+  gradients, an adaptive-radius VJP and
+  a step-by-step CUDA implementation guide.
+* Support optional custom CUDA VJPs for position and field gradients, including
+  derivatives through the kth-neighbour radius. Reductions without a VJP report
+  an error when differentiated. See [Custom kNN reductions](custom_knn_reductions.md)
+  for the implementation and build guide.
+
 * Use fitted bounding boxes instead of Morton-node bounds, improving speed in
   most cases and making tree searches less prone to edge cases.
 * Disable tree regularization by default in kNN as well (it was already off for FoF). With

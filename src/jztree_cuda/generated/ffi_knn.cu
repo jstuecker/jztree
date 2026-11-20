@@ -49,7 +49,10 @@ using KnnLeaf2LeafDispatchFn = std::string (*)(
     size_t size_rad,
     size_t size_id,
     bool kth_only,
-    bool sort_ilist
+    bool sort_ilist,
+    void *boundary_r2,
+    void *boundary_nequal,
+    size_t size_boundary
 );
 template <int dim, typename tvec>
 static std::string KnnLeaf2LeafDispatchWrapper(
@@ -71,7 +74,10 @@ static std::string KnnLeaf2LeafDispatchWrapper(
     size_t size_rad,
     size_t size_id,
     bool kth_only,
-    bool sort_ilist
+    bool sort_ilist,
+    void *boundary_r2,
+    void *boundary_nequal,
+    size_t size_boundary
 ) {
     return KnnLeaf2Leaf<dim, tvec>(
         stream,
@@ -92,7 +98,10 @@ static std::string KnnLeaf2LeafDispatchWrapper(
         size_rad,
         size_id,
         kth_only,
-        sort_ilist
+        sort_ilist,
+        reinterpret_cast<tvec *>(boundary_r2),
+        reinterpret_cast<int *>(boundary_nequal),
+        size_boundary
     );
 }
 
@@ -111,12 +120,15 @@ ffi::Error KnnLeaf2LeafFFIHost(
     int k,
     float boxsize,
     bool kth_only,
-    bool sort_ilist
+    bool sort_ilist,
+    ffi::Result<ffi::AnyBuffer> boundary_r2,
+    ffi::Result<ffi::AnyBuffer> boundary_nequal
 ) {
     size_t size_leaves_query = splQ.element_count() - 1;
     size_t size_part_query = xQ.dimensions()[0];
     size_t size_rad = knn_rad->element_count();
     size_t size_id = knn_id->element_count();
+    size_t size_boundary = boundary_r2->element_count();
 
     int dim = xT.dimensions()[1];
     DT tvec = xT.element_type();
@@ -214,7 +226,10 @@ ffi::Error KnnLeaf2LeafFFIHost(
         size_rad,
         size_id,
         kth_only,
-        sort_ilist
+        sort_ilist,
+        boundary_r2->untyped_data(),
+        boundary_nequal->untyped_data(),
+        size_boundary
     );
 
     // Check if the function returned an error string
@@ -248,7 +263,547 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Attr<int>("k")
         .Attr<float>("boxsize")
         .Attr<bool>("kth_only")
-        .Attr<bool>("sort_ilist"),
+        .Attr<bool>("sort_ilist")
+        .Ret<ffi::AnyBuffer>() /* boundary_r2 */
+        .Ret<ffi::AnyBuffer>() /* boundary_nequal */,
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: NeighbourReduce                           */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using NeighbourReduceDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    const void *bound_r2,
+    const void *bound_nequal,
+    const void *fields,
+    const void *query_fields,
+    const void *params,
+    void *output,
+    float boxsize,
+    size_t size_leaves_query,
+    size_t size_output,
+    size_t query_width,
+    size_t output_width,
+    bool output_to_source,
+    bool sorted_ilist,
+    size_t size_distances
+);
+template <typename Reduction, int dim, typename tvec>
+static std::string NeighbourReduceDispatchWrapper(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    const void *bound_r2,
+    const void *bound_nequal,
+    const void *fields,
+    const void *query_fields,
+    const void *params,
+    void *output,
+    float boxsize,
+    size_t size_leaves_query,
+    size_t size_output,
+    size_t query_width,
+    size_t output_width,
+    bool output_to_source,
+    bool sorted_ilist,
+    size_t size_distances
+) {
+    return NeighbourReduce<Reduction, dim, tvec>(
+        stream,
+        reinterpret_cast<const int *>(ilist_spl),
+        reinterpret_cast<const int *>(ilist_isrc),
+        reinterpret_cast<const float *>(ilist_r2),
+        reinterpret_cast<const int *>(splT),
+        reinterpret_cast<const Vec<dim,tvec> *>(xT),
+        reinterpret_cast<const int *>(splQ),
+        reinterpret_cast<const Vec<dim,tvec> *>(xQ),
+        reinterpret_cast<const tvec *>(bound_r2),
+        reinterpret_cast<const int *>(bound_nequal),
+        reinterpret_cast<const tvec *>(fields),
+        reinterpret_cast<const tvec *>(query_fields),
+        reinterpret_cast<const tvec *>(params),
+        reinterpret_cast<tvec *>(output),
+        boxsize,
+        size_leaves_query,
+        size_output,
+        query_width,
+        output_width,
+        output_to_source,
+        sorted_ilist,
+        size_distances
+    );
+}
+
+ffi::Error NeighbourReduceFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer ilist_spl,
+    ffi::AnyBuffer ilist_isrc,
+    ffi::AnyBuffer ilist_r2,
+    ffi::AnyBuffer splT,
+    ffi::AnyBuffer xT,
+    ffi::AnyBuffer splQ,
+    ffi::AnyBuffer xQ,
+    ffi::AnyBuffer bound_r2,
+    ffi::AnyBuffer bound_nequal,
+    ffi::AnyBuffer fields,
+    ffi::AnyBuffer query_fields,
+    ffi::AnyBuffer params,
+    ffi::Result<ffi::AnyBuffer> output,
+    float boxsize,
+    bool output_to_source,
+    bool sorted_ilist,
+    int Reduction
+) {
+    size_t size_leaves_query = splQ.element_count() - 1;
+    size_t size_output = output->dimensions()[0];
+    size_t query_width = query_fields.dimensions()[1];
+    size_t output_width = output->dimensions()[1];
+    size_t size_distances = ilist_r2.element_count();
+
+    int dim = xT.dimensions()[1];
+    DT tvec = xT.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, int, DT>;
+    using TFunc = NeighbourReduceDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{0, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 0>, 3, float>},
+        {{0, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 0>, 3, double>},
+        {{1, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 1>, 3, float>},
+        {{1, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 1>, 3, double>},
+        {{2, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 2>, 3, float>},
+        {{2, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 2>, 3, double>},
+        {{3, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 3>, 3, float>},
+        {{3, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 3>, 3, double>},
+        {{4, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 4>, 3, float>},
+        {{4, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 4>, 3, double>},
+        {{5, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 5>, 3, float>},
+        {{5, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 5>, 3, double>},
+        {{6, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 8>, 3, float>},
+        {{6, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 8>, 3, double>},
+        {{7, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, false>, 3, float>},
+        {{7, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, false>, 3, double>},
+        {{8, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, true>, 3, float>},
+        {{8, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, true>, 3, double>}
+    };
+
+    const TTuple key = TTuple(Reduction, dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (Reduction, dim, tvec)"
+            " in NeighbourReduceFFIHost -- Only supporting:\n"
+            "(PolynomialKDE<3, float, 0>, 3, float), "
+            "(PolynomialKDE<3, double, 0>, 3, double), "
+            "(PolynomialKDE<3, float, 1>, 3, float), "
+            "(PolynomialKDE<3, double, 1>, 3, double), "
+            "(PolynomialKDE<3, float, 2>, 3, float), "
+            "(PolynomialKDE<3, double, 2>, 3, double), "
+            "(PolynomialKDE<3, float, 3>, 3, float), "
+            "(PolynomialKDE<3, double, 3>, 3, double), "
+            "(PolynomialKDE<3, float, 4>, 3, float), "
+            "(PolynomialKDE<3, double, 4>, 3, double), "
+            "(PolynomialKDE<3, float, 5>, 3, float), "
+            "(PolynomialKDE<3, double, 5>, 3, double), "
+            "(PolynomialKDE<3, float, 8>, 3, float), "
+            "(PolynomialKDE<3, double, 8>, 3, double), "
+            "(GaussianKDE<3, float, false>, 3, float), "
+            "(GaussianKDE<3, double, false>, 3, double), "
+            "(GaussianKDE<3, float, true>, 3, float), "
+            "(GaussianKDE<3, double, true>, 3, double)"
+        );
+    }
+    NeighbourReduceDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        ilist_spl.untyped_data(),
+        ilist_isrc.untyped_data(),
+        ilist_r2.untyped_data(),
+        splT.untyped_data(),
+        xT.untyped_data(),
+        splQ.untyped_data(),
+        xQ.untyped_data(),
+        bound_r2.untyped_data(),
+        bound_nequal.untyped_data(),
+        fields.untyped_data(),
+        query_fields.untyped_data(),
+        params.untyped_data(),
+        output->untyped_data(),
+        boxsize,
+        size_leaves_query,
+        size_output,
+        query_width,
+        output_width,
+        output_to_source,
+        sorted_ilist,
+        size_distances
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    NeighbourReduceFFI,
+    NeighbourReduceFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* ilist_isrc */
+        .Arg<ffi::AnyBuffer>() /* ilist_r2 */
+        .Arg<ffi::AnyBuffer>() /* splT */
+        .Arg<ffi::AnyBuffer>() /* xT */
+        .Arg<ffi::AnyBuffer>() /* splQ */
+        .Arg<ffi::AnyBuffer>() /* xQ */
+        .Arg<ffi::AnyBuffer>() /* bound_r2 */
+        .Arg<ffi::AnyBuffer>() /* bound_nequal */
+        .Arg<ffi::AnyBuffer>() /* fields */
+        .Arg<ffi::AnyBuffer>() /* query_fields */
+        .Arg<ffi::AnyBuffer>() /* params */
+        .Ret<ffi::AnyBuffer>() /* output */
+        .Attr<float>("boxsize")
+        .Attr<bool>("output_to_source")
+        .Attr<bool>("sorted_ilist")
+        .Attr<int>("specialization"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: NeighbourReduceVJP                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using NeighbourReduceVJPDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    const void *bound_r2,
+    const void *bound_nequal,
+    const void *fields,
+    const void *query_fields,
+    const void *params,
+    const void *cotangent,
+    void *grad_source_pos,
+    void *grad_query_pos,
+    void *grad_fields,
+    void *grad_query_fields,
+    void *grad_radius,
+    bool radius_gradient,
+    float boxsize,
+    size_t size_leaves_query,
+    size_t size_source,
+    size_t size_query,
+    size_t source_width,
+    size_t query_width,
+    size_t output_width,
+    bool output_to_source,
+    bool sorted_ilist,
+    size_t size_distances
+);
+template <typename Reduction, int dim, typename tvec>
+static std::string NeighbourReduceVJPDispatchWrapper(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *ilist_r2,
+    const void *splT,
+    const void *xT,
+    const void *splQ,
+    const void *xQ,
+    const void *bound_r2,
+    const void *bound_nequal,
+    const void *fields,
+    const void *query_fields,
+    const void *params,
+    const void *cotangent,
+    void *grad_source_pos,
+    void *grad_query_pos,
+    void *grad_fields,
+    void *grad_query_fields,
+    void *grad_radius,
+    bool radius_gradient,
+    float boxsize,
+    size_t size_leaves_query,
+    size_t size_source,
+    size_t size_query,
+    size_t source_width,
+    size_t query_width,
+    size_t output_width,
+    bool output_to_source,
+    bool sorted_ilist,
+    size_t size_distances
+) {
+    return NeighbourReduceVJP<Reduction, dim, tvec>(
+        stream,
+        reinterpret_cast<const int *>(ilist_spl),
+        reinterpret_cast<const int *>(ilist_isrc),
+        reinterpret_cast<const float *>(ilist_r2),
+        reinterpret_cast<const int *>(splT),
+        reinterpret_cast<const Vec<dim,tvec> *>(xT),
+        reinterpret_cast<const int *>(splQ),
+        reinterpret_cast<const Vec<dim,tvec> *>(xQ),
+        reinterpret_cast<const tvec *>(bound_r2),
+        reinterpret_cast<const int *>(bound_nequal),
+        reinterpret_cast<const tvec *>(fields),
+        reinterpret_cast<const tvec *>(query_fields),
+        reinterpret_cast<const tvec *>(params),
+        reinterpret_cast<const tvec *>(cotangent),
+        reinterpret_cast<Vec<dim,tvec> *>(grad_source_pos),
+        reinterpret_cast<Vec<dim,tvec> *>(grad_query_pos),
+        reinterpret_cast<tvec *>(grad_fields),
+        reinterpret_cast<tvec *>(grad_query_fields),
+        reinterpret_cast<tvec *>(grad_radius),
+        radius_gradient,
+        boxsize,
+        size_leaves_query,
+        size_source,
+        size_query,
+        source_width,
+        query_width,
+        output_width,
+        output_to_source,
+        sorted_ilist,
+        size_distances
+    );
+}
+
+ffi::Error NeighbourReduceVJPFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer ilist_spl,
+    ffi::AnyBuffer ilist_isrc,
+    ffi::AnyBuffer ilist_r2,
+    ffi::AnyBuffer splT,
+    ffi::AnyBuffer xT,
+    ffi::AnyBuffer splQ,
+    ffi::AnyBuffer xQ,
+    ffi::AnyBuffer bound_r2,
+    ffi::AnyBuffer bound_nequal,
+    ffi::AnyBuffer fields,
+    ffi::AnyBuffer query_fields,
+    ffi::AnyBuffer params,
+    ffi::AnyBuffer cotangent,
+    ffi::Result<ffi::AnyBuffer> grad_source_pos,
+    ffi::Result<ffi::AnyBuffer> grad_query_pos,
+    ffi::Result<ffi::AnyBuffer> grad_fields,
+    ffi::Result<ffi::AnyBuffer> grad_query_fields,
+    ffi::Result<ffi::AnyBuffer> grad_radius,
+    bool radius_gradient,
+    float boxsize,
+    bool output_to_source,
+    bool sorted_ilist,
+    int Reduction
+) {
+    size_t size_leaves_query = splQ.element_count() - 1;
+    size_t size_source = xT.dimensions()[0];
+    size_t size_query = xQ.dimensions()[0];
+    size_t source_width = fields.dimensions()[1];
+    size_t query_width = query_fields.dimensions()[1];
+    size_t output_width = cotangent.dimensions()[1];
+    size_t size_distances = ilist_r2.element_count();
+
+    int dim = xT.dimensions()[1];
+    DT tvec = xT.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, int, DT>;
+    using TFunc = NeighbourReduceVJPDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{0, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 0>, 3, float>},
+        {{0, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 0>, 3, double>},
+        {{1, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 1>, 3, float>},
+        {{1, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 1>, 3, double>},
+        {{2, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 2>, 3, float>},
+        {{2, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 2>, 3, double>},
+        {{3, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 3>, 3, float>},
+        {{3, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 3>, 3, double>},
+        {{4, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 4>, 3, float>},
+        {{4, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 4>, 3, double>},
+        {{5, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 5>, 3, float>},
+        {{5, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 5>, 3, double>},
+        {{6, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 8>, 3, float>},
+        {{6, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 8>, 3, double>},
+        {{7, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, false>, 3, float>},
+        {{7, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, false>, 3, double>},
+        {{8, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, true>, 3, float>},
+        {{8, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, true>, 3, double>}
+    };
+
+    const TTuple key = TTuple(Reduction, dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (Reduction, dim, tvec)"
+            " in NeighbourReduceVJPFFIHost -- Only supporting:\n"
+            "(PolynomialKDEVJP<3, float, 0>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 0>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 1>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 1>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 2>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 2>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 3>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 3>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 4>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 4>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 5>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 5>, 3, double), "
+            "(PolynomialKDEVJP<3, float, 8>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 8>, 3, double), "
+            "(GaussianKDEVJP<3, float, false>, 3, float), "
+            "(GaussianKDEVJP<3, double, false>, 3, double), "
+            "(GaussianKDEVJP<3, float, true>, 3, float), "
+            "(GaussianKDEVJP<3, double, true>, 3, double)"
+        );
+    }
+    NeighbourReduceVJPDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        ilist_spl.untyped_data(),
+        ilist_isrc.untyped_data(),
+        ilist_r2.untyped_data(),
+        splT.untyped_data(),
+        xT.untyped_data(),
+        splQ.untyped_data(),
+        xQ.untyped_data(),
+        bound_r2.untyped_data(),
+        bound_nequal.untyped_data(),
+        fields.untyped_data(),
+        query_fields.untyped_data(),
+        params.untyped_data(),
+        cotangent.untyped_data(),
+        grad_source_pos->untyped_data(),
+        grad_query_pos->untyped_data(),
+        grad_fields->untyped_data(),
+        grad_query_fields->untyped_data(),
+        grad_radius->untyped_data(),
+        radius_gradient,
+        boxsize,
+        size_leaves_query,
+        size_source,
+        size_query,
+        source_width,
+        query_width,
+        output_width,
+        output_to_source,
+        sorted_ilist,
+        size_distances
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    NeighbourReduceVJPFFI,
+    NeighbourReduceVJPFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* ilist_isrc */
+        .Arg<ffi::AnyBuffer>() /* ilist_r2 */
+        .Arg<ffi::AnyBuffer>() /* splT */
+        .Arg<ffi::AnyBuffer>() /* xT */
+        .Arg<ffi::AnyBuffer>() /* splQ */
+        .Arg<ffi::AnyBuffer>() /* xQ */
+        .Arg<ffi::AnyBuffer>() /* bound_r2 */
+        .Arg<ffi::AnyBuffer>() /* bound_nequal */
+        .Arg<ffi::AnyBuffer>() /* fields */
+        .Arg<ffi::AnyBuffer>() /* query_fields */
+        .Arg<ffi::AnyBuffer>() /* params */
+        .Arg<ffi::AnyBuffer>() /* cotangent */
+        .Ret<ffi::AnyBuffer>() /* grad_source_pos */
+        .Ret<ffi::AnyBuffer>() /* grad_query_pos */
+        .Ret<ffi::AnyBuffer>() /* grad_fields */
+        .Ret<ffi::AnyBuffer>() /* grad_query_fields */
+        .Ret<ffi::AnyBuffer>() /* grad_radius */
+        .Attr<bool>("radius_gradient")
+        .Attr<float>("boxsize")
+        .Attr<bool>("output_to_source")
+        .Attr<bool>("sorted_ilist")
+        .Attr<int>("specialization"),
     {xla::ffi::Traits::kCmdBufferCompatible}
 );
 
@@ -1414,6 +1969,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 
 NB_MODULE(ffi_knn, m) {
     m.def("KnnLeaf2Leaf", []() { return EncapsulateFfiCall(&KnnLeaf2LeafFFI); });
+    m.def("NeighbourReduce", []() { return EncapsulateFfiCall(&NeighbourReduceFFI); });
+    m.def("NeighbourReduceVJP", []() { return EncapsulateFfiCall(&NeighbourReduceVJPFFI); });
     m.def("BallNodeRadius", []() { return EncapsulateFfiCall(&BallNodeRadiusFFI); });
     m.def("QueryBall", []() { return EncapsulateFfiCall(&QueryBallFFI); });
     m.def("KnnNode2NodeCount", []() { return EncapsulateFfiCall(&KnnNode2NodeCountFFI); });

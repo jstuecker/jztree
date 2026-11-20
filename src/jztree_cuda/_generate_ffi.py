@@ -1,9 +1,38 @@
 from pathlib import Path
 import os
+import ast
+import re
 
 from jax_ffi_gen import parse, generator as gen
 
 HERE = Path(__file__).resolve().parent
+
+# Read only the literal type list, without importing JAX or the CUDA backend.
+config_ast = ast.parse((HERE.parent / "jztree/neighbour_reductions.py").read_text())
+def registered_types(name):
+    return ast.literal_eval(next(
+        node.value for node in config_ast.body if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)))
+
+reduction_types = registered_types("REDUCTIONS")
+vjp_types = registered_types("VJP_REDUCTIONS")
+
+class ReductionTypeParameter(parse.TemplateParamInfo):
+    """Dispatch a concrete C++ type by its index, rather than a scalar dtype enum."""
+    def ctype(self):
+        return "int"
+
+    def dispatch_value(self, value):
+        return self.instances.index(value)
+
+class ReductionFunction(parse.FunctionInfo):
+    def template_values_str(self):
+        # Resolve dim/T placeholders in concrete dispatch entries, not in the kernel.
+        entries = []
+        for reduction, dim, dtype in self.template_values_flat():
+            concrete = re.sub(r"\b(dim|T)\b", lambda m: str(dim) if m[0] == "dim" else dtype, reduction)
+            entries.append(f"{concrete}, {dim}, {dtype}")
+        return entries
 
 # Supported dtypes
 float_types = ("float", "double")
@@ -34,7 +63,8 @@ def add_dim_dtype_templates(func, buf_from, dimensions=dimensions, pos_types=flo
 
 functions = parse.get_functions_from_file(
     str(HERE / "knn.cuh"),
-    names=["KnnLeaf2Leaf", "KnnNode2NodeCount", "KnnNode2NodeInsert", "SegmentSort",
+    names=["KnnLeaf2Leaf", "NeighbourReduce", "NeighbourReduceVJP", "KnnNode2NodeCount",
+           "KnnNode2NodeInsert", "SegmentSort",
            "BallNodeRadius", "QueryBall", "QueryBallNode2NodeCount", "QueryBallNode2NodeInsert"],
     only_kernels=False
 )
@@ -44,6 +74,25 @@ functions["KnnLeaf2Leaf"].par["size_leaves_query"].expression = "splQ.element_co
 functions["KnnLeaf2Leaf"].par["size_part_query"].expression = "xQ.dimensions()[0]"
 functions["KnnLeaf2Leaf"].par["size_rad"].expression = "knn_rad->element_count()"
 functions["KnnLeaf2Leaf"].par["size_id"].expression = "knn_id->element_count()"
+functions["KnnLeaf2Leaf"].par["size_boundary"].expression = "boundary_r2->element_count()"
+
+for name, types in (("NeighbourReduce", reduction_types), ("NeighbourReduceVJP", vjp_types)):
+    add_dim_dtype_templates(functions[name], "xT", (3,), knn_types)
+    functions[name] = ReductionFunction(**vars(functions[name]))
+    functions[name].template_par["Reduction"] = ReductionTypeParameter(
+        type="typename", name="Reduction", instances=types, attribute_name="specialization")
+    expressions = {
+        "size_distances": "ilist_r2.element_count()",
+        "size_leaves_query": "splQ.element_count() - 1",
+        "query_width": "query_fields.dimensions()[1]",
+    }
+    if name == "NeighbourReduce":
+        expressions.update(size_output="output->dimensions()[0]", output_width="output->dimensions()[1]")
+    else:
+        expressions.update(size_source="xT.dimensions()[0]", size_query="xQ.dimensions()[0]",
+                           source_width="fields.dimensions()[1]", output_width="cotangent.dimensions()[1]")
+    for param, expression in expressions.items():
+        functions[name].par[param].expression = expression
 
 add_dim_dtype_templates(functions["KnnNode2NodeCount"], "nodes", knn_dim, knn_types)
 functions["KnnNode2NodeCount"].template_par["dim"].expression = None

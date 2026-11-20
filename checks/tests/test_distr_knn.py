@@ -5,7 +5,7 @@ import pytest
 from jax.sharding import PartitionSpec as P, NamedSharding, AxisType
 
 from jztree_utils import ics
-from jztree.config import KNNConfig
+from jztree.config import KNNConfig, QueryBallConfig
 from jztree import knn
 from jztree.data import squeeze_any, squeeze_particles
 
@@ -49,3 +49,80 @@ def test_distr_query():
 
     assert jnp.all(inn == inn_ref)
     assert jnp.allclose(rnn, rnn_ref, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('mode', ['gather', 'scatter'])
+def test_distr_reduction(mode):
+    """Compare padded distributed outputs and gradients with one-device results."""
+    from dataclasses import replace
+    from jztree.neighbour_reductions import PolynomialKDE
+    from jztree.jax_ext import shard_map_constructor
+    from jztree.comm import get_rank_info, in_shard_map_context
+    # Small fixtures may exchange the entire population, with repeated sends.
+    npad = 2048 * jax.device_count()
+    part = ics.uniform_particles.smap(mesh, jit=True)(512, npad=npad)
+    query = ics.uniform_particles.smap(mesh, jit=True)(137, npad=npad, seed=125)
+    sf, qf = part.pos[..., :2], query.pos[..., :3]
+    cfg = KNNConfig()
+    cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+    reduction = PolynomialKDE(mode=mode, smoothing_fraction=.8)
+
+    def loss(x, y, source_fields, query_fields, nx, ny):
+        p, q = replace(part, pos=x, num=nx), replace(query, pos=y, num=ny)
+        out = knn.knn_reduction(p,k=17,part_query=q,source_fields=source_fields,
+            query_fields=query_fields,reduction_type=reduction,cfg=cfg,boxsize=1.)
+        valid = jnp.arange(len(out)) < (nx if mode == 'scatter' else ny)
+        result = jnp.sum(jnp.where(valid[:,None],out,0))
+        if in_shard_map_context():
+            result = jax.lax.psum(result, get_rank_info()[2])
+        return result, out
+
+    evaluate = jax.value_and_grad(loss,argnums=(0,1,2,3),has_aux=True)
+    mapped = shard_map_constructor(evaluate, in_specs=(P(-1),)*6,
+        out_specs=((P(),P(-1)),(P(-1),)*4))(mesh,jit=True)
+    (value, output), gradients = mapped(part.pos,query.pos,sf,qf,part.num,query.num)
+    receiver = part if mode == 'scatter' else query
+    actual_output = squeeze_any(output,output.shape[1],receiver.num,receiver.num_total)
+    actual_gradients = tuple(squeeze_any(g,g.shape[1],p.num,p.num_total)
+                            for g,p in zip(gradients,(part,query,part,query)))
+    flatp,flatq = squeeze_particles(part),squeeze_particles(query)
+    (expected_value, expected_output), expected_gradients = jax.jit(evaluate)(
+        flatp.pos,flatq.pos,flatp.pos[:, :2],flatq.pos[:, :3],flatp.num,flatq.num)
+    np.testing.assert_allclose(value,expected_value,rtol=5e-5)
+    np.testing.assert_allclose(actual_output,expected_output,rtol=5e-5,atol=2e-3)
+    for a,b in zip(actual_gradients,expected_gradients):
+        np.testing.assert_allclose(a,b,rtol=2e-3,atol=.05)
+    for g,p in zip(gradients,(part,query,part,query)):
+        pad = jnp.arange(g.shape[1])[None,:] >= p.num[:,None]
+        assert jnp.all(jnp.where(pad[...,None], g, 0) == 0)
+
+
+@pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
+@pytest.mark.parametrize('separate', [False, True], ids=['self', 'part_query'])
+def test_distr_query_ball(separate):
+    """Distributed neighbour lists (returned to the query owners) match one-device lists."""
+    cfg = QueryBallConfig()
+    cfg.tree.alloc_fac_nodes = 2.0
+    part = ics.uniform_particles.smap(mesh, jit=True)(100000, npad=40000)
+    partq = ics.uniform_particles.smap(mesh, jit=True)(30000, npad=12000, seed=100) if separate else None
+    target = partq if separate else part
+    radius = jnp.full(target.pos.shape[:2], .02, target.pos.dtype)
+
+    res = knn.query_ball.smap(mesh, jit=True)(part, radius, part_query=partq, cfg=cfg)
+    flat, flatq = squeeze_particles(part), squeeze_particles(target)
+    ref = knn.query_ball.jit(flat.pos, .02, cfg=cfg,
+                             part_query=flatq.pos if separate else None)
+    # Arrays may span devices of other processes (one GPU per process on clusters).
+    from jax.experimental.multihost_utils import process_allgather
+    fetch = lambda x: np.asarray(process_allgather(x, tiled=True))
+    ref_ids, ref_off = fetch(ref.indices), fetch(ref.offsets)
+    ids, offsets, num = fetch(res.indices), fetch(res.offsets), fetch(target.num)
+    start = 0
+    for d in range(len(num)):
+        for i in range(num[d]):
+            got = np.sort(ids[d, offsets[d, i]:offsets[d, i+1]])
+            g = start + i
+            np.testing.assert_array_equal(got, np.sort(ref_ids[ref_off[g]:ref_off[g+1]]))
+        assert np.all(ids[d, offsets[d, num[d]]:] == -1)
+        start += num[d]

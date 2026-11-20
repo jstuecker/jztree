@@ -116,6 +116,7 @@ release = '1.1.0'
 
 extensions = [
     "myst_parser",
+    "sphinx.ext.mathjax",
     "sphinx.ext.autodoc",
     "sphinx_paramlinks",
     "sphinx.ext.intersphinx",

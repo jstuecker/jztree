@@ -10,6 +10,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig, QueryBallConfig
+from .neighbour_reductions import NeighbourReduction, VJP_REDUCTIONS
 from .data import KnnNodeData, InteractionList, PosId, TreeHierarchy, RankIdx, PackedArray
 from .data import Pos, RankIdx, get_pos, get_num, get_num_total, pad_particles_by_fraction
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
@@ -18,10 +19,13 @@ from .tools import masked_inverse, inverse_of_splits
 from .jax_ext import pcast_vma, pcast_like, tree_map_by_len
 from .checks import raise_if
 from .comm import get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
+from .comm import all_to_all_with_splits
 from .stats import stats_callback, AllocStats, InteractionStats
 
 from jztree_cuda import ffi_knn
 jax.ffi.register_ffi_target("KnnLeaf2Leaf", ffi_knn.KnnLeaf2Leaf(), platform="CUDA")
+jax.ffi.register_ffi_target("NeighbourReduce", ffi_knn.NeighbourReduce(), platform="CUDA")
+jax.ffi.register_ffi_target("NeighbourReduceVJP", ffi_knn.NeighbourReduceVJP(), platform="CUDA")
 jax.ffi.register_ffi_target("KnnNode2NodeCount", ffi_knn.KnnNode2NodeCount(), platform="CUDA")
 jax.ffi.register_ffi_target("KnnNode2NodeInsert", ffi_knn.KnnNode2NodeInsert(), platform="CUDA")
 jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA")
@@ -34,13 +38,17 @@ jax.ffi.register_ffi_target("QueryBall", ffi_knn.QueryBall(), platform="CUDA")
 #                                             FFI Calls                                            #
 # ------------------------------------------------------------------------------------------------ #
 
-@jitable(static_argnames=('k', 'boxsize', 'return_rad', 'return_idx', 'kth_only', 'sort_ilist'))
+@jitable(static_argnames=('k', 'boxsize', 'return_rad', 'return_idx', 'kth_only', 'sort_ilist',
+                         'return_boundary'))
 def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, boxsize=0.,
-                   return_rad=True, return_idx=True, kth_only=False, sort_ilist=True):
+                   return_rad=True, return_idx=True, kth_only=False, sort_ilist=True,
+                   return_boundary=False):
     """Finds the k nearest neighbors of xfind in the z-sorted positions xzsort
 
     sort_ilist must match the setting used to build the interaction list: if it is sorted by
     distance, the search stops at the first interaction beyond the current kth radius.
+    return_boundary instead returns the selection boundary (squared kth distance and the number
+    of neighbours selected at exactly that distance) used by neighbour reductions.
     """
     if xQ is None: xQ = xT
     if splQ is None: splQ = splT
@@ -64,17 +72,20 @@ def _knn_leaf2leaf(ilist: InteractionList, splT, xT, splQ=None, xQ=None, k=32, b
         tmp_buf = jax.ShapeDtypeStruct((), jnp.uint4)
 
     shape = (xQ.shape[0],) if kth_only else (xQ.shape[0], k)
+    nb = xQ.shape[0] if return_boundary else 0
     outputs = (
         jax.ShapeDtypeStruct(shape if return_rad else (0,), xT.dtype),
         jax.ShapeDtypeStruct(shape if return_idx else (0,), jnp.int32),
-        tmp_buf
+        tmp_buf,
+        jax.ShapeDtypeStruct((nb,), xT.dtype),
+        jax.ShapeDtypeStruct((nb,), jnp.int32),
     )
 
-    rnn, inn = jax.ffi.ffi_call("KnnLeaf2Leaf", outputs)(
+    rnn, inn, _, bound_r2, bound_nequal = jax.ffi.ffi_call("KnnLeaf2Leaf", outputs)(
         ilist_ispl, ilist_isrc, ilist.rad2, splT, xT, splQ, xQ,
         boxsize=np.float32(boxsize), k=np.int32(k), kth_only=kth_only, sort_ilist=sort_ilist
-    )[0:2]
-    return rnn, inn
+    )
+    return (bound_r2, bound_nequal) if return_boundary else (rnn, inn)
 
 @jitable(static_argnames=('k', 'boxsize', 'sort_ilist'))
 def _knn_node2node_ilist(
@@ -304,9 +315,13 @@ class _NeighbourSearch(NamedTuple):
     query_splits: Any        # leaf -> particle splits of the queries
     local_origin: RankIdx    # origin of the local sources (before the exchange)
     query_size: int | None   # input length of the queries if they were padded internally
+    local_source: Any        # local sources in tree order
+    local_count: Any         # number of valid local sources in input order
+    source_size: int | None  # input length of the sources if they were padded internally
+    reverse_plan: Any        # exchange plan to return per-source results (return_plan=True)
 
 
-def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ilist):
+def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ilist, return_plan=False):
     """Sort particles, build the tree and the leaf interaction list, and fetch source data.
 
     build_ilist(th, query_particles) returns the leaf interaction list. With cfg.extra_pad_fac,
@@ -318,6 +333,7 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
     # Optional internal padding (only needed for exchanging particles between ranks)
     extra_pad = in_smap and th is None and cfg.extra_pad_fac is not None
     query_size = len(get_pos(part if part_query is None else part_query)) if extra_pad else None
+    source_size = len(get_pos(part)) if extra_pad else None
     if extra_pad:
         part = pad_particles_by_fraction(part, cfg.extra_pad_fac)
         if part_query is not None:
@@ -358,11 +374,15 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
 
     # Request particle data for interactions
     spl = th.splits_leaf_to_part(ptype=0)
+    reverse_plan = None
     if in_smap:
-        (partz_req, origin_req), spl, dev_spl = all_to_all_request_children(
+        exchanged = all_to_all_request_children(
             ilist.dev_spl, ilist.ids, spl, (partz, origin), axis_name=axis_name,
-            fix_parent="alloc_fac_nodes", fix_child="padding"
+            fix_parent="alloc_fac_nodes", fix_child="padding", return_plan=return_plan
         )
+        (partz_req, origin_req), spl, dev_spl = exchanged[:3]
+        if return_plan:
+            reverse_plan = exchanged[3]
 
         stats_callback("allocation", AllocStats.record_filled_part_interactions,
             dev_spl[-1], len(origin_req.idx)
@@ -375,7 +395,8 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
     spl_q = th.splits_leaf_to_part(ptype = 0 if part_query is None else 1)
 
     return _NeighbourSearch(partz_req, partz_q, origin_req, origin_q, num_origin_q, origin_cts,
-                            ilist, spl, spl_q, origin, query_size)
+                            ilist, spl, spl_q, origin, query_size, partz, num_origin, source_size,
+                            reverse_plan)
 
 
 def _restore_query_order(res, origin_q, num_origin_q, partz_q, output_order, size=None):
@@ -534,28 +555,33 @@ def knn(
 @jax.tree_util.register_dataclass
 @dataclass(kw_only=True, slots=True)
 class _SearchParticles(Pos):
-    """Positions with per-particle search data, sorted together into tree order. Sources and
-    queries must have the same structure for joint sorting."""
+    """Positions with per-particle search data (reduction fields, radius), sorted together into
+    tree order. Sources and queries must have the same structure for joint sorting."""
+    fields: jax.Array | None = None
+    query_fields: jax.Array | None = None
     radius: jax.Array | None = None
 
 
-def _search_particles(part, part_query, radius=None):
-    """Wrap sources and queries with the same structure; per-query data defaults to zeros."""
-    def wrap(original, r):
-        return _SearchParticles(pos=get_pos(original), radius=r,
+def _search_particles(part, part_query, radius=None, fields=None, query_fields=None):
+    """Wrap sources and queries with the same structure; data of the other side are zeros."""
+    def wrap(original, f, qf, r):
+        return _SearchParticles(pos=get_pos(original), fields=f, query_fields=qf, radius=r,
             num=getattr(original, 'num', None), num_total=getattr(original, 'num_total', None))
     if part_query is None:
-        return wrap(part, radius), None
-    zeros = None if radius is None else jnp.zeros(len(get_pos(part)), radius.dtype)
-    return wrap(part, zeros), wrap(part_query, radius)
+        return wrap(part, fields, query_fields, radius), None
+    n, nq = len(get_pos(part)), len(get_pos(part_query))
+    zeros = lambda x, size: None if x is None else jnp.zeros((size,) + x.shape[1:], x.dtype)
+    source = wrap(part, fields, zeros(query_fields, n), zeros(radius, n))
+    query = wrap(part_query, zeros(fields, nq), query_fields, radius)
+    return source, query
 
 
-def _prepare_query_ball(source, query, boxsize, output_order, cfg):
+def _prepare_query_ball(source, query, boxsize, output_order, cfg, return_plan=False):
     """Neighbour search setup for radius queries (_SearchParticles with query-owned radius)."""
     def build_ilist(th, query_particles):
         return _query_ball_dual_walk(th, query_particles.radius, query_type=0 if query is None else 1,
                                     boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist)
-    return _prepare_neighbour_search(source, query, None, cfg, output_order, build_ilist)
+    return _prepare_neighbour_search(source, query, None, cfg, output_order, build_ilist, return_plan)
 
 
 def _query_radii(radius, target):
@@ -672,3 +698,190 @@ def query_ball(part: jax.Array | Pos, radius: jax.Array | float, boxsize: float 
     order = jnp.argsort(jnp.where(valid, query_ids, jnp.iinfo(jnp.int32).max), stable=True)
     indices = jnp.where(valid[order], indices[order], -1)
     return BallNeighbours(indices, offsets_input)
+
+
+@jax.custom_jvp
+def _fixed_reduction_params(value):
+    return value
+
+
+@_fixed_reduction_params.defjvp
+def _fixed_reduction_params_jvp(primals, tangents):
+    raise NotImplementedError("Custom neighbour reductions do not support config parameter gradients")
+
+
+def _reduce_neighbours(search, params, reduction_type, source_shape, query_shape, k, boxsize, output_width,
+                       scatter, sort_ilist):
+    specialization = reduction_type.specialization_id(source_shape, query_shape, k)
+    # The FFI uses a zero-length buffer for an absent optional distance array.
+    distances = search.ilist.rad2
+    if distances is None:
+        distances = jnp.empty((0,), jnp.float32)
+    geometry = (search.ilist.ispl, search.ilist.isrc, distances,
+                search.source_splits, search.query_splits)
+    # The tree and neighbour selection are discrete; only the values are differentiated.
+    geometry = jax.lax.stop_gradient(geometry)
+    nout = len(search.source.pos) if scatter else len(search.query.pos)
+    attrs = dict(boxsize=np.float32(boxsize or 0), output_to_source=scatter,
+                 sorted_ilist=k is not None and sort_ilist)
+
+    def forward(xT, xQ, fields, query_fields, geometry, params, query_count, radius):
+        ispl, isrc, rad2, splT, splQ = geometry
+        ilist = InteractionList(ispl=ispl, isrc=isrc, rad2=rad2)
+        if k is None:
+            # Radius queries include every source at the boundary distance.
+            bound_r2 = radius**2
+            bound_nequal = jnp.full((len(xQ),), jnp.iinfo(jnp.int32).max, jnp.int32)
+        else:
+            bound_r2, bound_nequal = _knn_leaf2leaf(ilist, splT, xT, splQ=splQ, xQ=xQ, k=k, boxsize=boxsize,
+                return_rad=False, return_idx=False, sort_ilist=sort_ilist, return_boundary=True)
+        if scatter and k is not None:
+            valid = jnp.arange(len(xQ)) < query_count
+            bad = valid & (~jnp.isfinite(bound_r2) | (bound_r2 <= 0))
+            bound_r2 = bound_r2 + raise_if(jnp.any(bad),
+                'Scatter needs k finite neighbours and a positive kth radius for every query '
+                '({nbad} queries fail, e.g. squared kth radius {value} at query {index})',
+                nbad=jnp.sum(bad), value=bound_r2[jnp.argmax(bad)], index=jnp.argmax(bad))
+        result = jax.ffi.ffi_call('NeighbourReduce', jax.ShapeDtypeStruct((nout, output_width), xT.dtype))(
+            ispl,isrc,rad2,splT,xT,splQ,xQ,bound_r2,bound_nequal,fields,query_fields,params,
+            specialization=np.int32(specialization), **attrs)
+        result = pcast_like(result, xT if scatter else xQ)
+        return result, (xT,xQ,fields,query_fields,(bound_r2,bound_nequal),geometry,params,radius)
+
+    @jax.custom_vjp
+    def evaluate(xT, xQ, fields, query_fields, geometry, params, query_count, radius):
+        return forward(xT,xQ,fields,query_fields,geometry,params,query_count,radius)[0]
+
+    def backward(saved, cotangent):
+        cuda_type = reduction_type.cuda_vjp_type(source_shape, query_shape, k)
+        if cuda_type is None:
+            raise NotImplementedError('This custom neighbour reduction is forward-only: no CUDA VJP registered')
+        if cuda_type not in VJP_REDUCTIONS:
+            raise ValueError(f'Unsupported reduction VJP CUDA type {cuda_type}; register it and rebuild')
+        xT,xQ,fields,query_fields,(bound_r2,bound_nequal),geometry,params,radius = saved
+        ispl,isrc,rad2,splT,splQ = geometry
+        outputs = tuple(jax.ShapeDtypeStruct(x.shape, x.dtype) for x in (xT,xQ,fields,query_fields)) + (
+            jax.ShapeDtypeStruct((len(xQ),) if k is None else (0,), xT.dtype),)
+        gradients = jax.ffi.ffi_call('NeighbourReduceVJP', outputs)(
+            ispl,isrc,rad2,splT,xT,splQ,xQ,bound_r2,bound_nequal,fields,query_fields,params,cotangent,
+            specialization=np.int32(VJP_REDUCTIONS.index(cuda_type)), radius_gradient=k is None, **attrs)
+        return tuple(pcast_like(g, x) for g,x in zip(gradients[:4],(xT,xQ,fields,query_fields))) + (None,None,None,
+            pcast_like(gradients[4], radius) if k is None else None)
+
+    evaluate.defvjp(forward, backward)
+    return evaluate(search.source.pos, search.query.pos, search.source.fields, search.query.query_fields,
+                    geometry, params, get_num(search.query, default_to_length=True), search.query.radius)
+
+
+@jitable(static_argnames=('k', 'boxsize', 'output_order'),
+         smap={'in_specs': (P(-1), None, None, P(-1), P(-1), None, P(-1), P(-1), None, None)})
+def knn_reduction(
+        part: jax.Array | Pos, k: int, reduction_type: NeighbourReduction,
+        source_fields: jax.Array | None = None, query_fields: jax.Array | None = None,
+        boxsize: float | None = None,
+        th: TreeHierarchy | None = None, part_query: jax.Array | Pos | None = None,
+        output_order: Literal['input', 'z'] = 'input', cfg: KNNConfig | None = None):
+    """Kernel-weighted sums with one output per input field.
+
+    Both source_fields and query_fields may be supplied independently. KDE gather
+    consumes source fields; scatter consumes query fields. Arrays have shape (capacity,
+    nfields), with matching position dtype. Output order refers to the receiving
+    population. Omitted fields have width zero. For KDE, omitting the consumed
+    fields represents unit weights and produces one output field. Supported field
+    counts are compiled specializations.
+
+    Reverse-mode gradients require an optional CUDA VJP. Config gradients are
+    unsupported. See Custom kNN reductions.
+    """
+    if k < 1:
+        raise ValueError('k must be positive')
+    return _neighbour_reduction(part, k, reduction_type, source_fields, query_fields,
+        boxsize, th, part_query, output_order, cfg)
+
+
+def _neighbour_reduction(part, k, reduction_type, source_fields, query_fields,
+                         boxsize, th, part_query, output_order, cfg, radius=None):
+    if output_order not in ('input', 'z'):
+        raise ValueError("output_order must be 'input' or 'z'")
+    if not isinstance(reduction_type, NeighbourReduction):
+        raise TypeError('reduction_type must be a NeighbourReduction configuration')
+    if cfg is None:
+        cfg = KNNConfig() if k is not None else QueryBallConfig()
+    scatter = reduction_type.output_mode == 'source_atomic'
+    pos = get_pos(part)
+    target = part if part_query is None else part_query
+    qpos = get_pos(target)
+    if pos.shape[1] != 3 or qpos.shape[1] != 3:
+        raise ValueError('The current reduction backend supports 3D positions')
+    if pos.dtype not in (jnp.float32, jnp.float64) or qpos.dtype != pos.dtype:
+        raise TypeError('Source/query positions must have matching float32 or float64 dtype')
+    def prepare_fields(values, count, name):
+        if values is None:
+            return jnp.empty((count, 0), pos.dtype)
+        values = jnp.asarray(values)
+        if values.ndim != 2 or len(values) != count or values.dtype != pos.dtype:
+            raise ValueError(f'{name} must have shape ({count}, nfields) and dtype {pos.dtype}')
+        return values
+
+    source_fields = prepare_fields(source_fields, len(pos), 'source_fields')
+    query_fields = prepare_fields(query_fields, len(qpos), 'query_fields')
+    source_width, query_width = source_fields.shape[1], query_fields.shape[1]
+    output_width = max(1, query_width if scatter else source_width)
+    params = reduction_type.params(pos.dtype, k=k)
+    if params.ndim != 1 or params.dtype != pos.dtype:
+        raise ValueError('Reduction params must be a flat array of the position dtype')
+    params = _fixed_reduction_params(params)
+
+    source, query = _search_particles(part, part_query, radius=radius, fields=source_fields,
+                                      query_fields=query_fields)
+    if k is None:
+        search = _prepare_query_ball(source, query, boxsize, output_order, cfg, return_plan=scatter)
+    else:
+        def build_ilist(th, query_particles):
+            return _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
+                                  sort_ilist=cfg.sort_ilist)
+        search = _prepare_neighbour_search(source, query, th, cfg, output_order, build_ilist,
+                                           return_plan=scatter)
+    result = _reduce_neighbours(search, params, reduction_type, source_fields.shape, query_fields.shape,
+                                k, boxsize, output_width, scatter,
+                                cfg.sort_ilist if k is not None else False)
+    if not scatter:
+        return _restore_query_order(result, search.query_origin, search.query_count,
+                                    search.query, output_order, search.query_size)
+    if search.reverse_plan is not None:
+        child_id, send_splits, recv_splits = search.reverse_plan
+        returned, _ = all_to_all_with_splits(result, recv_splits, output=jnp.zeros_like(result))
+        valid = jnp.arange(len(child_id)) < send_splits[-1]
+        ids = jnp.where(valid, child_id, len(search.local_source.pos))
+        result = jnp.zeros((len(search.local_source.pos), output_width), pos.dtype).at[ids].add(
+            jnp.where(valid[:, None], returned, 0), mode='drop')
+    return _restore_query_order(result, search.local_origin, search.local_count,
+                                search.local_source, output_order, search.source_size)
+
+
+@jitable(static_argnames=('boxsize', 'output_order'),
+         smap={'in_specs': (P(-1), P(-1), None, P(-1), P(-1), None, P(-1), None, None)})
+def query_ball_reduction(part: jax.Array | Pos, radius: jax.Array | float,
+                         reduction_type: NeighbourReduction,
+                         source_fields: jax.Array | None = None,
+                         query_fields: jax.Array | None = None,
+                         boxsize: float | None = None,
+                         part_query: jax.Array | Pos | None = None,
+                         output_order: Literal['input', 'z'] = 'input', cfg: QueryBallConfig | None = None):
+    """Reduce all neighbours within query-owned radii without storing their IDs.
+
+    Gather writes to queries; scatter writes to sources. Fields, output order and
+    optional CUDA VJP follow knn_reduction. Config dispatch and params receive
+    k=None. Radius gradients are returned directly, with membership held fixed.
+    KDE reductions require positive radii; query_ball itself also accepts zero.
+    """
+    target = part if part_query is None else part_query
+    radius = _query_radii(radius, target)
+    if reduction_type.requires_positive_radius:
+        valid = jnp.arange(len(radius)) < get_num(target, default_to_length=True)
+        bad = valid & (radius <= 0)
+        radius = radius + raise_if(jnp.any(bad),
+            'This reduction needs positive query radii ({nbad} invalid, e.g. {value} at query {index})',
+            nbad=jnp.sum(bad), value=radius[jnp.argmax(bad)], index=jnp.argmax(bad))
+    return _neighbour_reduction(part, None, reduction_type, source_fields, query_fields,
+        boxsize, None, part_query, output_order, cfg, radius=radius)

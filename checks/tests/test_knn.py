@@ -368,3 +368,53 @@ def test_query_ball_fixes():
     for i in range(len(query)):
         o0, o1 = int(expected.offsets[i]), int(expected.offsets[i+1])
         assert sorted(np.asarray(result.indices[o0:o1])) == sorted(np.asarray(expected.indices[o0:o1]))
+
+
+
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('mode', ['gather', 'scatter'])
+def test_query_ball_reduction(mode):
+    """Independent dense reference checks values and position/weight/radius VJPs."""
+    from jztree.neighbour_reductions import GaussianKDE
+    from jax.scipy.special import erf
+    pos, query = get_pos(N=193), get_pos(N=41, seed=7)
+    radius = jnp.linspace(.15, .4, len(query))
+    weights = jnp.linspace(.5, 1.5, len(pos) if mode == 'gather' else len(query))[:, None]
+    cfg = GaussianKDE(mode=mode)
+    # Multiple tree planes exercise pruning with unsorted candidate lists.
+    search_cfg = QueryBallConfig(tree=TreeConfig(max_leaf_size=8, stop_coarsen=2,
+                                         coarse_fac=2., alloc_fac_nodes=8.))
+    factor = jnp.linspace(.5, 1.5, len(query) if mode == 'gather' else len(pos))[:, None]
+    def reference(x, q, w, r):
+        dx = x[None, :, :] - q[:, None, :]
+        dx = dx - jnp.floor(dx + .5)
+        r2 = jnp.sum(dx*dx, axis=-1)
+        sigma = r/3
+        enclosed = erf(3/jnp.sqrt(2.)) - jnp.sqrt(2/jnp.pi)*3*jnp.exp(-4.5)
+        kernel = jnp.exp(-r2/(2*sigma[:, None]**2)) / ((2*jnp.pi)**1.5*sigma[:, None]**3*enclosed)
+        kernel = jnp.where(r2 <= r[:, None]**2, kernel, 0)
+        return (kernel @ w) if mode == 'gather' else (kernel.T @ w)
+    def actual(x, q, w, r):
+        fields = {'source_fields': w} if mode == 'gather' else {'query_fields': w}
+        return jz.knn.query_ball_reduction(x, r, cfg, part_query=q, boxsize=1., cfg=search_cfg, **fields)
+    args = (pos, query, weights, radius)
+    np.testing.assert_allclose(jax.jit(actual)(*args), reference(*args), rtol=2e-5, atol=2e-4)
+    def gradients(fn):
+        return jax.jit(jax.grad(lambda *a: jnp.sum(fn(*a)*factor), argnums=(0,1,2,3)))(*args)
+    for actual_grad, expected_grad in zip(gradients(actual), gradients(reference)):
+        np.testing.assert_allclose(actual_grad, expected_grad, rtol=5e-4, atol=.03)
+
+
+def test_reduction_input_errors():
+    """Invalid inputs of reductions raise catchable errors that name the offending values."""
+    from jztree.neighbour_reductions import GaussianKDE
+    pos, query = get_pos(N=300), get_pos(N=40, seed=5)
+    radius = jnp.full(len(query), .2).at[3].set(0.)
+    with pytest.raises(jax.errors.JaxRuntimeError, match='positive query radii'):
+        jz.knn.query_ball_reduction.jit(pos, radius, GaussianKDE(), part_query=query).block_until_ready()
+    # Scatter from a query whose k neighbours coincide with it has no defined smoothing radius.
+    dup = jnp.concatenate([pos[:1]] * 5 + [pos])
+    with pytest.raises(jax.errors.JaxRuntimeError, match='positive kth radius'):
+        jz.knn.knn_reduction.jit(dup, 4, GaussianKDE(mode='scatter')).block_until_ready()

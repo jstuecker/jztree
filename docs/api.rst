@@ -86,8 +86,60 @@ Unrequested radius/index output buffers are omitted. The search still tracks
 candidate distances and indices internally; ``"drad"`` retains indices to
 recompute differentiable distances.
 
+For accumulating neighbour contributions directly in CUDA without returning
+full neighbour lists, see :doc:`custom_knn_reductions` in the developer guides.
+The tutorial also explains how to supply a VJP for automatic differentiation.
+
+Radius queries
+~~~~~~~~~~~~~~
+
+``query_ball`` accepts a scalar radius or one radius per query, and returns
+packed indices and offsets. It includes all neighbours on the boundary,
+including self and coincident particles; it does not sort or return distances.
+For example::
+
+    neighbours = jz.knn.query_ball.jit(
+        source_positions, query_radii, part_query=query_positions,
+        capacity_fac=64., boxsize=1.,
+    )
+    # Outside jit: the source indices belonging to query i
+    ids = neighbours.indices[neighbours.offsets[i]:neighbours.offsets[i + 1]]
+
+The index buffer has ``ceil(Nquery * capacity_fac)`` entries. Its valid length
+is ``offsets[-1]``; unused entries are -1. Capacity is shared across queries,
+so individual queries can exceed ``capacity_fac`` neighbours. Overflow raises
+an error rather than returning a truncated list. Inside ``jit``, consume the
+fixed-size buffer with offsets/masks or a segmented operation; variable-length
+slicing still requires a static size.
+
+``query_ball_reduction`` instead accumulates directly, without a neighbour-output
+buffer or ``capacity_fac``. It uses the same configurations and optional CUDA
+VJPs as ``knn_reduction``::
+
+    from jztree.neighbour_reductions import GaussianKDE
+
+    density = jz.knn.query_ball_reduction.jit(
+        source_positions, query_radii, GaussianKDE(mode="gather"),
+        source_fields=weights[:, None], part_query=query_positions,
+    )
+
+Radii always belong to queries. Gather writes one row per query using source
+fields; scatter writes one row per source using query fields. A scalar radius
+broadcasts over queries, and its gradient sums the individual radius gradients.
+Reduction dispatch and ``params`` receive ``k=None``. Position, field and radius
+VJPs hold neighbour membership fixed. KDE radii must be positive, whereas plain
+radius searches also accept zero. Supplying the kth-neighbour radius can include
+more than k neighbours when distances tie.
+
+Both functions support shard maps. With the standard ``.smap`` helpers, pass
+radii as a per-device array alongside query positions. Packed offsets address
+each device's own index buffer and include that device's final offset. Source
+indices are global input-order IDs; padded queries have empty segments. The
+output capacity applies on each device both before and after restoring input
+order; communication and traversal buffers retain their existing config limits.
+
 .. automodule:: jztree.knn
-   :members: knn
+   :members: knn, knn_reduction, query_ball, query_ball_reduction, BallNeighbours
 
 jztree.fof
 -----------

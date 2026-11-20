@@ -480,8 +480,15 @@ def all_to_all_request_children(
     copy_self: bool = True,
     pack_pytree: bool = False,
     fix_parent: str | None = None,
-    fix_child: str | None = None
+    fix_child: str | None = None,
+    return_plan: bool = False
 ):
+    """Request children, optionally retaining the packing map for reverse accumulation.
+
+    return_plan adds (child_id, send_splits, recv_splits) to the usual result.
+    Send contributions back with recv_splits, then sum the first send_splits[-1]
+    returned rows at child_id in the original local source buffer.
+    """
     if output is None:
         output = empty_like(data)
     if axis_name is None:
@@ -521,11 +528,15 @@ def all_to_all_request_children(
     node_spl = cumsum_starting_with_zero(node_sizes)
     
     # Now send the child data
+    send_splits = child_dev_spl
     xchild, child_dev_spl = all_to_all_with_splits(
         child_data, child_dev_spl, output, axis_name=axis_name, verify=verify,
         copy_self=copy_self, pack_pytree=pack_pytree, fix=fix_child
     )
-    
+
+    if return_plan:
+        # Reversing this exchange returns one contribution per packed child_id.
+        return xchild, node_spl, child_dev_spl, (child_id, send_splits, child_dev_spl)
     return xchild, node_spl, child_dev_spl
 
 # ------------------------------------------------------------------------------------------------ #

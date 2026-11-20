@@ -62,7 +62,13 @@ Related projects
    error_handling.md
    multi_gpu_guide.md
    known_issues.md
-   developer_guide.md
    api.rst
    attribution.md
    changelog.md
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Developer guides:
+
+   developer_guide.md
+   custom_knn_reductions.md
