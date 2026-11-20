@@ -878,7 +878,9 @@ def build_tree_hierarchy(
 
     node_sizes = _define_tree_level_node_sizes(npart_tot, cfg_tree)
 
-    alloc_size = _estimate_node_number(np_per_dev, cfg_tree.max_leaf_size, cfg_tree.alloc_fac_nodes)
+    # Reserve at least one node per plane and the traversal's super-root splits.
+    alloc_size = max(2*len(node_sizes)+2,
+                     _estimate_node_number(np_per_dev, cfg_tree.max_leaf_size, cfg_tree.alloc_fac_nodes))
 
     ispl_l2p, ispl_per_type, ispl_n2l, ispl_n2n = _define_split_hierarchy(
         posz, node_sizes, alloc_size, npart=npart,

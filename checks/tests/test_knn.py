@@ -310,3 +310,12 @@ def test_knn_query_keeps_all_leaves(seed, regularization):
     rad, _ = jz.knn.knn.jit(pos, k=16, boxsize=1., part_query=query, cfg=cfg)
     reference = cKDTree(np.asarray(pos), boxsize=1.).query(np.asarray(query), k=16)[0]
     np.testing.assert_allclose(rad, reference, rtol=1e-5)
+
+
+@pytest.mark.parametrize("n,k", [(1, 1), (3, 2), (3, 3), (40, 8)])
+def test_single_leaf(n, k):
+    # Inputs that fit into one leaf still need room for one node per plane and the top-level splits.
+    pos = jnp.asarray(np.random.default_rng(0).uniform(size=(n, 3)).astype(np.float32))
+    rnn, _ = jz.knn.knn(pos, k=k, cfg=KNNConfig(alloc_fac_ilist=512.))
+    ref = cKDTree(np.asarray(pos)).query(np.asarray(pos), k=k)[0].reshape(n, k)
+    np.testing.assert_allclose(np.asarray(rnn), ref, rtol=1e-6)
