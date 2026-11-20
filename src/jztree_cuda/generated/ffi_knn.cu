@@ -253,6 +253,307 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 
 /* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: BallNodeRadius                            */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+
+ffi::Error BallNodeRadiusFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer radius,
+    ffi::AnyBuffer splits,
+    ffi::Result<ffi::AnyBuffer> node_radius,
+    size_t block_size
+) {
+    int size_nodes = node_radius->element_count();
+
+    DT tvec = radius.element_type();
+    dim3 blockDim(block_size);
+    dim3 gridDim(div_ceil(size_nodes, block_size / 32));
+    size_t smem = 0;
+
+    // Build a bundled argument list for cudaLaunchKernel
+    void* radius_arg = radius.untyped_data();
+    void* splits_arg = splits.untyped_data();
+    void* node_radius_arg = node_radius->untyped_data();
+    void* args[] = {
+        &radius_arg,
+        &splits_arg,
+        &node_radius_arg,
+        &size_nodes
+    };
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<DT>;
+    using TFunc = const void*;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{DT::F32},
+            reinterpret_cast<TFunc>(&BallNodeRadius<float>)},
+        {{DT::F64},
+            reinterpret_cast<TFunc>(&BallNodeRadius<double>)}
+    };
+
+    const TTuple key = TTuple(tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (tvec)"
+            " in BallNodeRadiusFFIHost -- Only supporting:\n"
+            "(float), "
+            "(double)"
+        );
+    }
+    const void* instance = it->second;
+
+    cudaLaunchKernel(
+        instance,
+        gridDim,
+        blockDim,
+        args,
+        smem,
+        stream
+    );
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    BallNodeRadiusFFI,
+    BallNodeRadiusFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* radius */
+        .Arg<ffi::AnyBuffer>() /* splits */
+        .Ret<ffi::AnyBuffer>() /* node_radius */
+        .Attr<size_t>("block_size"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: QueryBall                                 */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using QueryBallDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *splT,
+    const void *xT,
+    const void *source_ids,
+    const void *splQ,
+    const void *xQ,
+    const void *radius,
+    const void *offsets,
+    void *counts,
+    void *indices,
+    int size_query,
+    int size_leaves_query,
+    int capacity,
+    bool fill,
+    float boxsize
+);
+template <int dim, typename tvec>
+static std::string QueryBallDispatchWrapper(
+    cudaStream_t stream,
+    const void *ilist_spl,
+    const void *ilist_isrc,
+    const void *splT,
+    const void *xT,
+    const void *source_ids,
+    const void *splQ,
+    const void *xQ,
+    const void *radius,
+    const void *offsets,
+    void *counts,
+    void *indices,
+    int size_query,
+    int size_leaves_query,
+    int capacity,
+    bool fill,
+    float boxsize
+) {
+    return QueryBall<dim, tvec>(
+        stream,
+        reinterpret_cast<const int *>(ilist_spl),
+        reinterpret_cast<const int *>(ilist_isrc),
+        reinterpret_cast<const int *>(splT),
+        reinterpret_cast<const Vec<dim,tvec> *>(xT),
+        reinterpret_cast<const int *>(source_ids),
+        reinterpret_cast<const int *>(splQ),
+        reinterpret_cast<const Vec<dim,tvec> *>(xQ),
+        reinterpret_cast<const tvec *>(radius),
+        reinterpret_cast<const int *>(offsets),
+        reinterpret_cast<int *>(counts),
+        reinterpret_cast<int *>(indices),
+        size_query,
+        size_leaves_query,
+        capacity,
+        fill,
+        boxsize
+    );
+}
+
+ffi::Error QueryBallFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer ilist_spl,
+    ffi::AnyBuffer ilist_isrc,
+    ffi::AnyBuffer splT,
+    ffi::AnyBuffer xT,
+    ffi::AnyBuffer source_ids,
+    ffi::AnyBuffer splQ,
+    ffi::AnyBuffer xQ,
+    ffi::AnyBuffer radius,
+    ffi::AnyBuffer offsets,
+    ffi::Result<ffi::AnyBuffer> counts,
+    ffi::Result<ffi::AnyBuffer> indices,
+    bool fill,
+    float boxsize
+) {
+    int size_query = xQ.dimensions()[0];
+    int size_leaves_query = splQ.element_count() - 1;
+    int capacity = indices->element_count();
+
+    int dim = xT.dimensions()[1];
+    DT tvec = xT.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = QueryBallDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            &QueryBallDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &QueryBallDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &QueryBallDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &QueryBallDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &QueryBallDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &QueryBallDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &QueryBallDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &QueryBallDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &QueryBallDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &QueryBallDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &QueryBallDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &QueryBallDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &QueryBallDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &QueryBallDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &QueryBallDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &QueryBallDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &QueryBallDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &QueryBallDispatchWrapper<10, double>}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in QueryBallFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    QueryBallDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        ilist_spl.untyped_data(),
+        ilist_isrc.untyped_data(),
+        splT.untyped_data(),
+        xT.untyped_data(),
+        source_ids.untyped_data(),
+        splQ.untyped_data(),
+        xQ.untyped_data(),
+        radius.untyped_data(),
+        offsets.untyped_data(),
+        counts->untyped_data(),
+        indices->untyped_data(),
+        size_query,
+        size_leaves_query,
+        capacity,
+        fill,
+        boxsize
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    QueryBallFFI,
+    QueryBallFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* ilist_isrc */
+        .Arg<ffi::AnyBuffer>() /* splT */
+        .Arg<ffi::AnyBuffer>() /* xT */
+        .Arg<ffi::AnyBuffer>() /* source_ids */
+        .Arg<ffi::AnyBuffer>() /* splQ */
+        .Arg<ffi::AnyBuffer>() /* xQ */
+        .Arg<ffi::AnyBuffer>() /* radius */
+        .Arg<ffi::AnyBuffer>() /* offsets */
+        .Ret<ffi::AnyBuffer>() /* counts */
+        .Ret<ffi::AnyBuffer>() /* indices */
+        .Attr<bool>("fill")
+        .Attr<float>("boxsize"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
 /*                             FFI call to CUDA kernel: KnnNode2NodeCount                         */
 /* ---------------------------------------------------------------------------------------------- */
 
@@ -676,6 +977,369 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 
 /* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: QueryBallNode2NodeCount                   */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using QueryBallNode2NodeCountDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_radius2,
+    void *node_ilist_count,
+    float boxsize,
+    int size_parents,
+    int size_nodes
+);
+template <int dim, typename tvec>
+static std::string QueryBallNode2NodeCountDispatchWrapper(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_radius2,
+    void *node_ilist_count,
+    float boxsize,
+    int size_parents,
+    int size_nodes
+) {
+    return QueryBallNode2NodeCount<dim, tvec>(
+        stream,
+        reinterpret_cast<const int32_t *>(parent_ilist_spl),
+        reinterpret_cast<const int32_t *>(parent_ilist_ioth),
+        reinterpret_cast<const int32_t *>(parent_spl),
+        reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
+        reinterpret_cast<const float *>(node_radius2),
+        reinterpret_cast<int32_t *>(node_ilist_count),
+        boxsize,
+        size_parents,
+        size_nodes
+    );
+}
+
+ffi::Error QueryBallNode2NodeCountFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer parent_ilist_spl,
+    ffi::AnyBuffer parent_ilist_ioth,
+    ffi::AnyBuffer parent_spl,
+    ffi::AnyBuffer nodes,
+    ffi::AnyBuffer node_radius2,
+    ffi::Result<ffi::AnyBuffer> node_ilist_count,
+    float boxsize,
+    int dim
+) {
+    int size_parents = parent_spl.element_count() - 1;
+    int size_nodes = node_radius2.element_count();
+
+    DT tvec = nodes.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = QueryBallNode2NodeCountDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &QueryBallNode2NodeCountDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &QueryBallNode2NodeCountDispatchWrapper<10, double>}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in QueryBallNode2NodeCountFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    QueryBallNode2NodeCountDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        parent_ilist_spl.untyped_data(),
+        parent_ilist_ioth.untyped_data(),
+        parent_spl.untyped_data(),
+        nodes.untyped_data(),
+        node_radius2.untyped_data(),
+        node_ilist_count->untyped_data(),
+        boxsize,
+        size_parents,
+        size_nodes
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    QueryBallNode2NodeCountFFI,
+    QueryBallNode2NodeCountFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_ioth */
+        .Arg<ffi::AnyBuffer>() /* parent_spl */
+        .Arg<ffi::AnyBuffer>() /* nodes */
+        .Arg<ffi::AnyBuffer>() /* node_radius2 */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_count */
+        .Attr<float>("boxsize")
+        .Attr<int>("dim"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                             FFI call to CUDA kernel: QueryBallNode2NodeInsert                  */
+/* ---------------------------------------------------------------------------------------------- */
+
+
+using QueryBallNode2NodeInsertDispatchFn = std::string (*)(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_radius2,
+    const void *node_ilist_spl,
+    void *node_ilist_ioth,
+    float boxsize,
+    int size_parents,
+    int size_nodes,
+    size_t node_ilist_size
+);
+template <int dim, typename tvec>
+static std::string QueryBallNode2NodeInsertDispatchWrapper(
+    cudaStream_t stream,
+    const void *parent_ilist_spl,
+    const void *parent_ilist_ioth,
+    const void *parent_spl,
+    const void *nodes,
+    const void *node_radius2,
+    const void *node_ilist_spl,
+    void *node_ilist_ioth,
+    float boxsize,
+    int size_parents,
+    int size_nodes,
+    size_t node_ilist_size
+) {
+    return QueryBallNode2NodeInsert<dim, tvec>(
+        stream,
+        reinterpret_cast<const int32_t *>(parent_ilist_spl),
+        reinterpret_cast<const int32_t *>(parent_ilist_ioth),
+        reinterpret_cast<const int32_t *>(parent_spl),
+        reinterpret_cast<const Bounds<dim,tvec> *>(nodes),
+        reinterpret_cast<const float *>(node_radius2),
+        reinterpret_cast<const int32_t *>(node_ilist_spl),
+        reinterpret_cast<int32_t *>(node_ilist_ioth),
+        boxsize,
+        size_parents,
+        size_nodes,
+        node_ilist_size
+    );
+}
+
+ffi::Error QueryBallNode2NodeInsertFFIHost(
+    cudaStream_t stream,
+    ffi::AnyBuffer parent_ilist_spl,
+    ffi::AnyBuffer parent_ilist_ioth,
+    ffi::AnyBuffer parent_spl,
+    ffi::AnyBuffer nodes,
+    ffi::AnyBuffer node_radius2,
+    ffi::AnyBuffer node_ilist_spl,
+    ffi::Result<ffi::AnyBuffer> node_ilist_ioth,
+    float boxsize,
+    int dim
+) {
+    int size_parents = parent_spl.element_count() - 1;
+    int size_nodes = node_radius2.element_count();
+    size_t node_ilist_size = node_ilist_ioth->element_count();
+
+    DT tvec = nodes.element_type();
+
+    // We have template parameters, so we need to instantiate all valid templates.
+    // We select a function pointer through a map with a stable, type-erased signature.
+    using TTuple = std::tuple<int, DT>;
+    using TFunc = QueryBallNode2NodeInsertDispatchFn;
+
+    static const std::map<TTuple, TFunc> instance_map = {
+        {{2, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<2, float>},
+        {{2, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<2, double>},
+        {{3, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<3, float>},
+        {{3, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<3, double>},
+        {{4, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<4, float>},
+        {{4, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<4, double>},
+        {{5, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<5, float>},
+        {{5, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<5, double>},
+        {{6, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<6, float>},
+        {{6, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<6, double>},
+        {{7, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<7, float>},
+        {{7, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<7, double>},
+        {{8, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<8, float>},
+        {{8, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<8, double>},
+        {{9, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<9, float>},
+        {{9, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<9, double>},
+        {{10, DT::F32},
+            &QueryBallNode2NodeInsertDispatchWrapper<10, float>},
+        {{10, DT::F64},
+            &QueryBallNode2NodeInsertDispatchWrapper<10, double>}
+    };
+
+    const TTuple key = TTuple(dim, tvec);
+
+    const auto it = instance_map.find(key);
+    if (it == instance_map.end()) {
+        return ffi::Error::Internal(
+            "\nUnsupported template parameter combination for (dim, tvec)"
+            " in QueryBallNode2NodeInsertFFIHost -- Only supporting:\n"
+            "(2, float), "
+            "(2, double), "
+            "(3, float), "
+            "(3, double), "
+            "(4, float), "
+            "(4, double), "
+            "(5, float), "
+            "(5, double), "
+            "(6, float), "
+            "(6, double), "
+            "(7, float), "
+            "(7, double), "
+            "(8, float), "
+            "(8, double), "
+            "(9, float), "
+            "(9, double), "
+            "(10, float), "
+            "(10, double)"
+        );
+    }
+    QueryBallNode2NodeInsertDispatchFn instance = it->second;
+
+    // Now call our function
+    std::string result = instance(
+        stream,
+        parent_ilist_spl.untyped_data(),
+        parent_ilist_ioth.untyped_data(),
+        parent_spl.untyped_data(),
+        nodes.untyped_data(),
+        node_radius2.untyped_data(),
+        node_ilist_spl.untyped_data(),
+        node_ilist_ioth->untyped_data(),
+        boxsize,
+        size_parents,
+        size_nodes,
+        node_ilist_size
+    );
+
+    // Check if the function returned an error string
+    if (!result.empty()) {
+        return ffi::Error::Internal(result);
+    }
+
+    cudaError_t last_error = cudaGetLastError();
+    if (last_error != cudaSuccess) {
+        return ffi::Error::Internal(std::string("CUDA error: ") + cudaGetErrorString(last_error));
+    }
+
+    return ffi::Error::Success();
+}
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    QueryBallNode2NodeInsertFFI,
+    QueryBallNode2NodeInsertFFIHost,
+    ffi::Ffi::Bind()
+        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_spl */
+        .Arg<ffi::AnyBuffer>() /* parent_ilist_ioth */
+        .Arg<ffi::AnyBuffer>() /* parent_spl */
+        .Arg<ffi::AnyBuffer>() /* nodes */
+        .Arg<ffi::AnyBuffer>() /* node_radius2 */
+        .Arg<ffi::AnyBuffer>() /* node_ilist_spl */
+        .Ret<ffi::AnyBuffer>() /* node_ilist_ioth */
+        .Attr<float>("boxsize")
+        .Attr<int>("dim"),
+    {xla::ffi::Traits::kCmdBufferCompatible}
+);
+
+/* ---------------------------------------------------------------------------------------------- */
 /*                             FFI call to CUDA kernel: SegmentSort                               */
 /* ---------------------------------------------------------------------------------------------- */
 
@@ -750,7 +1414,11 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 
 NB_MODULE(ffi_knn, m) {
     m.def("KnnLeaf2Leaf", []() { return EncapsulateFfiCall(&KnnLeaf2LeafFFI); });
+    m.def("BallNodeRadius", []() { return EncapsulateFfiCall(&BallNodeRadiusFFI); });
+    m.def("QueryBall", []() { return EncapsulateFfiCall(&QueryBallFFI); });
     m.def("KnnNode2NodeCount", []() { return EncapsulateFfiCall(&KnnNode2NodeCountFFI); });
     m.def("KnnNode2NodeInsert", []() { return EncapsulateFfiCall(&KnnNode2NodeInsertFFI); });
+    m.def("QueryBallNode2NodeCount", []() { return EncapsulateFfiCall(&QueryBallNode2NodeCountFFI); });
+    m.def("QueryBallNode2NodeInsert", []() { return EncapsulateFfiCall(&QueryBallNode2NodeInsertFFI); });
     m.def("SegmentSort", []() { return EncapsulateFfiCall(&SegmentSortFFI); });
 }

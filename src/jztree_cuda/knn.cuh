@@ -392,6 +392,100 @@ std::string KnnLeaf2Leaf(
 }
 
 /* ---------------------------------------------------------------------------------------------- */
+/*                                       Neighbour traversal                                      */
+/* ---------------------------------------------------------------------------------------------- */
+
+// Calls visit(source, r2) for all source particles of the query leaf's interactions, in the same
+// order as the kNN search. If distances are stored, interactions beyond prune_r2 (for every
+// thread of the block) are skipped, and with a sorted list the traversal stops there. Source ids
+// default to the particle index. Must be called by all threads of the block.
+template<int dim, typename tvec, typename Visit>
+__device__ __forceinline__ void for_each_source(
+    ConstInteractionList ilist, int leaf, const int* splT, const Vec<dim,tvec>* xT, const int* ids,
+    PosId<dim,tvec>* tile, Vec<dim,tvec> posQ, float boxsize, tvec prune_r2, bool sorted, Visit&& visit
+) {
+    PrefetchList2<int,float> list(ilist.isrc, ilist.rad2, ilist.spl[leaf], ilist.spl[leaf+1]);
+    while (!list.finished()) {
+        auto entry = list.next();
+        if (ilist.rad2 && !syncthreads_or(entry.second <= prune_r2 * (1.0f + 1e-6f))) {
+            if (sorted) break;
+            continue;
+        }
+        int last = splT[entry.first+1];
+        for (int first = splT[entry.first]; first < last; first += blockDim.x) {
+            int n = min((int)blockDim.x, last-first);
+            if (threadIdx.x < n) {
+                int i = first + threadIdx.x;
+                tile[threadIdx.x] = {xT[i], ids ? ids[i] : i};
+            }
+            __syncthreads();
+            for (int j=0; j<n; ++j) visit(tile[j], distance_squared<dim,tvec>(tile[j].pos, posQ, boxsize));
+            __syncthreads();
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/*                                          Radius queries                                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+// Maximum query radius of each node, one warp per contiguous particle/child range.
+template<typename tvec>
+__global__ void BallNodeRadius(const tvec* radius, const int* splits, tvec* node_radius, int size_nodes) {
+    int node = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
+    if (node >= size_nodes) return;
+    int lane = threadIdx.x % 32;
+    tvec r = -1;
+    for (int i=splits[node]+lane; i<splits[node+1]; i+=32) r = max(r, radius[i]);
+    for (int offset=16; offset; offset/=2) r = max(r, __shfl_down_sync(0xffffffff, r, offset));
+    if (lane == 0) node_radius[node] = r;
+}
+
+// Counts (fill=false) or writes (fill=true) all sources within each query's radius. Both passes
+// use the same predicate. Query iq writes source_ids of its neighbours to indices[offsets[iq]...];
+// offsets >= capacity disable writing for that query.
+template<int dim, typename tvec>
+__global__ void QueryBallKernel(
+    ConstInteractionList ilist, const int* splT, const Vec<dim,tvec>* xT, const int* source_ids,
+    const int* splQ, const Vec<dim,tvec>* xQ, const tvec* radius,
+    const int* offsets, int* counts, int* indices, int capacity, bool fill, float boxsize
+) {
+    int end = splQ[blockIdx.x+1];
+    extern __shared__ char ball_smem[];
+    auto tile = reinterpret_cast<PosId<dim,tvec>*>(ball_smem);
+    for (int off=splQ[blockIdx.x]; off<end; off+=blockDim.x) {
+        int iq = min(off+int(threadIdx.x), end-1);
+        bool active = off+threadIdx.x < end;
+        tvec r2max = radius[iq]*radius[iq];
+        int64_t start = fill ? offsets[iq] : 0;
+        int count = 0;
+        for_each_source(ilist, blockIdx.x, splT, xT, source_ids, tile, xQ[iq], boxsize, r2max, false,
+            [&](const PosId<dim,tvec>& p, tvec r2) {
+                if (!active || !isfinite(r2) || r2 > r2max) return;
+                if (fill && start+count < capacity) indices[start+count] = p.id;
+                ++count;
+            });
+        if (active && !fill) counts[iq] = count;
+    }
+}
+
+template<int dim, typename tvec>
+std::string QueryBall(
+    cudaStream_t stream, const int* ilist_spl, const int* ilist_isrc,
+    const int* splT, const Vec<dim,tvec>* xT, const int* source_ids,
+    const int* splQ, const Vec<dim,tvec>* xQ, const tvec* radius,
+    const int* offsets, int* counts, int* indices,
+    int size_query, int size_leaves_query, int capacity, bool fill, float boxsize
+) {
+    if (!fill) cudaMemsetAsync(counts, 0, size_query*sizeof(int), stream);
+    if (fill) cudaMemsetAsync(indices, 0xff, size_t(capacity)*sizeof(int), stream);
+    QueryBallKernel<dim,tvec><<<size_leaves_query,32,32*sizeof(PosId<dim,tvec>),stream>>>(
+        {ilist_spl, ilist_isrc, nullptr}, splT, xT, source_ids, splQ, xQ, radius, offsets, counts,
+        indices, capacity, fill, boxsize);
+    return std::string();
+}
+
+/* ---------------------------------------------------------------------------------------------- */
 /*                                    Histogram Data Structures                                   */
 /* ---------------------------------------------------------------------------------------------- */
 
@@ -743,6 +837,42 @@ std::string KnnNode2NodeInsert(
             node_ilist_r2, node_ilist_ioth, node_ilist.spl, size_nodes, smem_size
         );
     }
+    return std::string();
+}
+
+// Radius queries: node pairs whose minimal distance is within the query node's largest radius.
+// No pair distances are stored or sorted. Count, then (after an allocation check) insert.
+template <int dim, typename tvec>
+std::string QueryBallNode2NodeCount(
+    cudaStream_t stream,
+    const int32_t* parent_ilist_spl, const int32_t* parent_ilist_ioth, const int32_t* parent_spl,
+    const Bounds<dim,tvec>* nodes, const float* node_radius2,
+    int32_t* node_ilist_count,  // size_nodes + 1; [0] = 0, [i+1] = interactions of node i
+    float boxsize, const int size_parents, const int size_nodes
+) {
+    cudaMemsetAsync(node_ilist_count, 0, sizeof(int32_t)*(size_nodes+1), stream);
+    size_t smem_alloc_size = 32 * 2*sizeof(Vec<dim,tvec>);
+    NodePairCountInsert<0,dim,tvec><<<size_parents, 32, smem_alloc_size, stream>>>(
+        {parent_ilist_spl, parent_ilist_ioth, nullptr}, parent_spl, nodes, node_radius2,
+        node_ilist_count + 1, {node_ilist_count, nullptr, nullptr}, 0, boxsize, false
+    );
+    return std::string();
+}
+
+template <int dim, typename tvec>
+std::string QueryBallNode2NodeInsert(
+    cudaStream_t stream,
+    const int32_t* parent_ilist_spl, const int32_t* parent_ilist_ioth, const int32_t* parent_spl,
+    const Bounds<dim,tvec>* nodes, const float* node_radius2, const int32_t* node_ilist_spl,
+    int32_t* node_ilist_ioth,
+    float boxsize, const int size_parents, const int size_nodes, const size_t node_ilist_size
+) {
+    size_t smem_alloc_size = 32 * 2*sizeof(Vec<dim,tvec>);
+    NodePairCountInsert<1,dim,tvec><<<size_parents, 32, smem_alloc_size, stream>>>(
+        {parent_ilist_spl, parent_ilist_ioth, nullptr}, parent_spl, nodes, node_radius2,
+        nullptr, {const_cast<int32_t*>(node_ilist_spl), node_ilist_ioth, nullptr},
+        node_ilist_size, boxsize, false
+    );
     return std::string();
 }
 

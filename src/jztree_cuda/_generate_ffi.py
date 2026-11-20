@@ -34,7 +34,8 @@ def add_dim_dtype_templates(func, buf_from, dimensions=dimensions, pos_types=flo
 
 functions = parse.get_functions_from_file(
     str(HERE / "knn.cuh"),
-    names=["KnnLeaf2Leaf", "KnnNode2NodeCount", "KnnNode2NodeInsert", "SegmentSort"],
+    names=["KnnLeaf2Leaf", "KnnNode2NodeCount", "KnnNode2NodeInsert", "SegmentSort",
+           "BallNodeRadius", "QueryBall", "QueryBallNode2NodeCount", "QueryBallNode2NodeInsert"],
     only_kernels=False
 )
 
@@ -54,6 +55,23 @@ functions["KnnNode2NodeInsert"].template_par["dim"].expression = None
 functions["KnnNode2NodeInsert"].par["size_parents"].expression = "parent_spl.element_count() - 1"
 functions["KnnNode2NodeInsert"].par["size_nodes"].expression = "node_rmax2.element_count()"
 functions["KnnNode2NodeInsert"].par["node_ilist_size"].expression = "node_ilist_ioth->element_count()"
+
+for name in ("QueryBallNode2NodeCount", "QueryBallNode2NodeInsert"):
+    add_dim_dtype_templates(functions[name], "nodes", knn_dim, knn_types)
+    functions[name].template_par["dim"].expression = None
+    functions[name].par["size_parents"].expression = "parent_spl.element_count() - 1"
+    functions[name].par["size_nodes"].expression = "node_radius2.element_count()"
+functions["QueryBallNode2NodeInsert"].par["node_ilist_size"].expression = "node_ilist_ioth->element_count()"
+
+functions["BallNodeRadius"].template_par["tvec"].instances = knn_types
+functions["BallNodeRadius"].template_par["tvec"].expression = "radius.element_type()"
+functions["BallNodeRadius"].par["size_nodes"].expression = "node_radius->element_count()"
+functions["BallNodeRadius"].grid_size_expression = "div_ceil(size_nodes, block_size / 32)"
+
+add_dim_dtype_templates(functions["QueryBall"], "xT", knn_dim, knn_types)
+functions["QueryBall"].par["size_query"].expression = "xQ.dimensions()[0]"
+functions["QueryBall"].par["size_leaves_query"].expression = "splQ.element_count() - 1"
+functions["QueryBall"].par["capacity"].expression = "indices->element_count()"
 
 functions["SegmentSort"].par["size_segs"].expression = "spl.element_count() - 1"
 functions["SegmentSort"].par["size_keys"].expression = "key.element_count()"

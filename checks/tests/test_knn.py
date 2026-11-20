@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import pytest
 import numpy as np
 from scipy.spatial import cKDTree
-from jztree.config import KNNConfig, TreeConfig, RegularizationConfig
+from jztree.config import KNNConfig, TreeConfig, QueryBallConfig, RegularizationConfig
 from jztree.data import Pos, PosMass, pad_particles
 import jztree as jz
 from jztree_utils import ics
@@ -319,3 +319,52 @@ def test_single_leaf(n, k):
     rnn, _ = jz.knn.knn(pos, k=k, cfg=KNNConfig(alloc_fac_ilist=512.))
     ref = cKDTree(np.asarray(pos)).query(np.asarray(pos), k=k)[0].reshape(n, k)
     np.testing.assert_allclose(np.asarray(rnn), ref, rtol=1e-6)
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('periodic', [False, True])
+def test_query_ball(periodic):
+    """Packed lists agree with SciPy, including ties, empty balls and zero radii."""
+    pos = get_pos(N=257)
+    pos = pos.at[1].set(pos[0])
+    query = get_pos(N=47, seed=9)
+    radius = jnp.linspace(0., .3, len(query))
+    box = 1. if periodic else None
+    cfg = QueryBallConfig(tree=TreeConfig(stop_coarsen=2, coarse_fac=2., alloc_fac_nodes=4.)) if periodic else QueryBallConfig()
+    result = jz.knn.query_ball.jit(pos, radius, boxsize=box, part_query=query, cfg=cfg)
+    expected = cKDTree(np.asarray(pos), boxsize=box).query_ball_point(np.asarray(query), np.asarray(radius))
+    ids, offsets = map(np.asarray, result)
+    assert offsets.shape == (len(query)+1,)
+    for i, neighbours in enumerate(expected):
+        assert sorted(ids[offsets[i]:offsets[i+1]]) == sorted(neighbours)
+    assert np.all(ids[offsets[-1]:] == -1)
+    empty = jz.knn.query_ball.jit(pos[:0], radius, part_query=query)
+    np.testing.assert_array_equal(empty.offsets, 0)
+    same = jz.knn.query_ball.jit(pos, 0., cfg=QueryBallConfig(alloc_fac_neighbours=2.))
+    np.testing.assert_array_equal(np.diff(same.offsets)[:2], [2, 2])
+    for i in range(2):
+        assert set(np.asarray(same.indices[same.offsets[i]:same.offsets[i+1]])) == {0, 1}
+    tied_pos = jnp.asarray([[0., 0., 0.], [.5, 0., 0.], [1., 0., 0.]], dtype=pos.dtype)
+    tiny_cfg = QueryBallConfig(alloc_fac_ilist=512., alloc_fac_neighbours=3.)
+    tied = jz.knn.query_ball.jit(tied_pos, .5, cfg=tiny_cfg)
+    np.testing.assert_array_equal(np.diff(tied.offsets), [2, 3, 2])
+    with pytest.raises(jax.errors.JaxRuntimeError, match='neighbour list allocation'):
+        jz.knn.query_ball.jit(pos, 2., cfg=QueryBallConfig(alloc_fac_neighbours=1.)).indices.block_until_ready()
+    with pytest.raises(jax.errors.JaxRuntimeError, match='finite and nonnegative'):
+        jz.knn.query_ball.jit(pos, -1., part_query=query).indices.block_until_ready()
+
+
+@pytest.mark.skip_in_quick
+def test_query_ball_fixes():
+    """Too small allocations raise catchable errors that run_with_fixes fixes in QueryBallConfig."""
+    pos, query = get_pos(N=2000), get_pos(N=300, seed=4)
+    expected = jz.knn.query_ball.jit(pos, .15, part_query=query)
+    cfg = QueryBallConfig(alloc_fac_ilist=1., alloc_fac_neighbours=4.)
+    result, fixed = jz.run_with_fixes(
+        lambda c: jz.knn.query_ball.jit(pos, .15, part_query=query, cfg=c), cfg, verbose=False)
+    assert fixed.alloc_fac_ilist > cfg.alloc_fac_ilist
+    assert fixed.alloc_fac_neighbours > cfg.alloc_fac_neighbours
+    np.testing.assert_array_equal(result.offsets, expected.offsets)
+    for i in range(len(query)):
+        o0, o1 = int(expected.offsets[i]), int(expected.offsets[i+1])
+        assert sorted(np.asarray(result.indices[o0:o1])) == sorted(np.asarray(expected.indices[o0:o1]))

@@ -1,6 +1,7 @@
 from jztree.jax_ext import jitable
 from typing import Literal
-from dataclasses import replace
+from dataclasses import dataclass, replace
+import math
 import numpy as np
 from typing import Any, Callable, Tuple, NamedTuple
 
@@ -8,12 +9,12 @@ import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
-from .config import KNNConfig
-from .data import KnnNodeData, InteractionList, PosId, TreeHierarchy, RankIdx
+from .config import KNNConfig, QueryBallConfig
+from .data import KnnNodeData, InteractionList, PosId, TreeHierarchy, RankIdx, PackedArray
 from .data import Pos, RankIdx, get_pos, get_num, get_num_total, pad_particles_by_fraction
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
-from .tools import masked_inverse
+from .tools import masked_inverse, inverse_of_splits
 from .jax_ext import pcast_vma, pcast_like, tree_map_by_len
 from .checks import raise_if
 from .comm import get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
@@ -24,6 +25,10 @@ jax.ffi.register_ffi_target("KnnLeaf2Leaf", ffi_knn.KnnLeaf2Leaf(), platform="CU
 jax.ffi.register_ffi_target("KnnNode2NodeCount", ffi_knn.KnnNode2NodeCount(), platform="CUDA")
 jax.ffi.register_ffi_target("KnnNode2NodeInsert", ffi_knn.KnnNode2NodeInsert(), platform="CUDA")
 jax.ffi.register_ffi_target("SegmentSort", ffi_knn.SegmentSort(), platform="CUDA")
+jax.ffi.register_ffi_target("BallNodeRadius", ffi_knn.BallNodeRadius(), platform="CUDA")
+jax.ffi.register_ffi_target("QueryBallNode2NodeCount", ffi_knn.QueryBallNode2NodeCount(), platform="CUDA")
+jax.ffi.register_ffi_target("QueryBallNode2NodeInsert", ffi_knn.QueryBallNode2NodeInsert(), platform="CUDA")
+jax.ffi.register_ffi_target("QueryBall", ffi_knn.QueryBall(), platform="CUDA")
 
 # ------------------------------------------------------------------------------------------------ #
 #                                             FFI Calls                                            #
@@ -130,6 +135,28 @@ def _knn_node2node_ilist(
 
     return InteractionList(ispl, il, rad2=ilr2)
 
+@jitable(static_argnames=('boxsize',))
+def _query_ball_node2node_ilist(ilist: InteractionList, parent_spl: jax.Array, bounds: jax.Array,
+                                radius2: jax.Array, boxsize: float | None = None) -> InteractionList:
+    """Child pairs whose minimal distance is within the query node's largest radius (unsorted)."""
+    size = len(bounds)
+    args = (jnp.asarray(ilist.ispl, jnp.int32), jnp.asarray(ilist.isrc, jnp.int32),
+            jnp.asarray(parent_spl, jnp.int32), bounds, radius2)
+    attrs = dict(boxsize=np.float32(boxsize or 0), dim=np.int32(bounds.shape[-1] // 2))
+    counts = jax.ffi.ffi_call("QueryBallNode2NodeCount",
+        jax.ShapeDtypeStruct((size+1,), jnp.int32))(*args, **attrs)
+    ispl = jnp.cumsum(pcast_like(counts, parent_spl), dtype=jnp.int32)
+    ispl = ispl + raise_if(ispl[-1] > ilist.size(),
+        "The interaction list allocation is too small (need: {need}, have: {have})",
+        need=ispl[-1], have=ilist.size(), fix="alloc_fac_ilist"
+    )
+    il = jax.ffi.ffi_call("QueryBallNode2NodeInsert",
+        jax.ShapeDtypeStruct((ilist.size(),), jnp.int32))(*args, ispl, **attrs)
+    il = pcast_like(il, parent_spl)
+    stats_callback("allocation", AllocStats.record_filled_interactions, ispl[-1], il.size)
+    stats_callback("interaction", InteractionStats.record_largest_interaction, jnp.max(jnp.diff(ispl)))
+    return InteractionList(ispl, il)
+
 @jitable(static_argnames=('smem_size',))
 def _segment_sort(spl, key, val, smem_size=512):
     """Sorts key/val pairs within segments defined by isplit"""
@@ -227,6 +254,41 @@ def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
                                     sort_ilist=sort_ilist)
 
     return _neighbour_dual_walk(th, get_node_data, filter_nodes, alloc_fac_ilist, return_counts)
+
+
+def _query_node_radii(th: TreeHierarchy, query_radius, query_type):
+    """Maximum query radius squared per node, conservatively rounded for float32 pruning."""
+    nlevels, size = th.num_planes(), th.size()
+    current = jax.lax.stop_gradient(query_radius)
+    node_radius2 = PackedArray.from_data(jnp.full(th.lvl.data.shape, -1., jnp.float32),
+                                        th.lvl.ispl, fill_values=-1.)
+    for level in range(nlevels):
+        splits = (th.splits_leaf_to_part(query_type) if level == 0
+                  else th.ispl_n2n.get(level, size+1))
+        current = jax.ffi.ffi_call("BallNodeRadius", jax.ShapeDtypeStruct((size,), current.dtype))(
+            current, splits, block_size=np.uint64(128))
+        current = pcast_like(current, query_radius)
+        radius2 = jnp.where(current >= 0, jnp.nextafter((current**2).astype(jnp.float32), jnp.inf), -1.)
+        node_radius2 = node_radius2.set(level, radius2, num=th.num(level))
+    return node_radius2
+
+
+@jitable(static_argnames=('boxsize', 'alloc_fac_ilist', 'query_type'))
+def _query_ball_dual_walk(th: TreeHierarchy, query_radius, query_type=0,
+                          boxsize: float | None = None, alloc_fac_ilist: float = 32.) -> InteractionList:
+    """Leaf interaction list for radius queries, using the largest query radius per node."""
+    size = th.size()
+    node_radius2 = _query_node_radii(th, query_radius, query_type)
+
+    def get_node_data(level):
+        return th.bounds.get(level, size), node_radius2.get(level, size)
+
+    def filter_nodes(ilist, parent_spl, node_data):
+        bounds, radius2 = node_data
+        return _query_ball_node2node_ilist(ilist, parent_spl, bounds, radius2, boxsize=boxsize)
+
+    return _neighbour_dual_walk(th, get_node_data, filter_nodes, alloc_fac_ilist,
+                                store_distances=False)
 
 
 class _NeighbourSearch(NamedTuple):
@@ -467,3 +529,146 @@ def knn(
 
     return _restore_query_order(res, search.query_origin, search.query_count, partz_q, output_order,
                                 search.query_size)
+
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True, slots=True)
+class _SearchParticles(Pos):
+    """Positions with per-particle search data, sorted together into tree order. Sources and
+    queries must have the same structure for joint sorting."""
+    radius: jax.Array | None = None
+
+
+def _search_particles(part, part_query, radius=None):
+    """Wrap sources and queries with the same structure; per-query data defaults to zeros."""
+    def wrap(original, r):
+        return _SearchParticles(pos=get_pos(original), radius=r,
+            num=getattr(original, 'num', None), num_total=getattr(original, 'num_total', None))
+    if part_query is None:
+        return wrap(part, radius), None
+    zeros = None if radius is None else jnp.zeros(len(get_pos(part)), radius.dtype)
+    return wrap(part, zeros), wrap(part_query, radius)
+
+
+def _prepare_query_ball(source, query, boxsize, output_order, cfg):
+    """Neighbour search setup for radius queries (_SearchParticles with query-owned radius)."""
+    def build_ilist(th, query_particles):
+        return _query_ball_dual_walk(th, query_particles.radius, query_type=0 if query is None else 1,
+                                    boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist)
+    return _prepare_neighbour_search(source, query, None, cfg, output_order, build_ilist)
+
+
+def _query_radii(radius, target):
+    """Per-query radii; invalid (padding) entries get radius zero."""
+    pos = get_pos(target)
+    radius = jnp.asarray(radius, dtype=pos.dtype)
+    if radius.ndim > 1 or (radius.ndim == 1 and len(radius) != len(pos)):
+        raise ValueError('radius must be scalar or have one entry per query point')
+    radius = jnp.broadcast_to(radius, (len(pos),))
+    valid = jnp.arange(len(pos)) < get_num(target, default_to_length=True)
+    bad = valid & (~jnp.isfinite(radius) | (radius < 0))
+    radius = radius + raise_if(jnp.any(bad),
+        "Query radii must be finite and nonnegative ({nbad} invalid, e.g. {value} at query {index})",
+        nbad=jnp.sum(bad), value=radius[jnp.argmax(bad)], index=jnp.argmax(bad))
+    return jnp.where(valid, radius, 0)
+
+
+class BallNeighbours(NamedTuple):
+    """Packed source indices. Query i occupies offsets[i]:offsets[i+1].
+
+    Indices are global input-order source IDs; unused entries are -1. Inside a
+    shard map, offsets and capacity are local to each device. The ``.smap``
+    helper adds a leading device axis to both arrays; each offsets row addresses
+    the corresponding device's index buffer.
+    """
+    indices: jax.Array
+    offsets: jax.Array
+
+
+@jitable(static_argnames=('boxsize',), smap={'in_specs': (P(-1), P(-1), None, P(-1), None)})
+def query_ball(part: jax.Array | Pos, radius: jax.Array | float, boxsize: float | None = None,
+               part_query: jax.Array | Pos | None = None,
+               cfg: QueryBallConfig | None = None) -> BallNeighbours:
+    """Find every source within each query's radius, without sorting neighbours.
+
+    ``radius`` is scalar or has shape (Nquery,). Sources and queries may differ;
+    omitted queries mean self-query. All boundary ties, self interactions and
+    coincident points are included. Distances are not returned.
+
+    ``indices`` has capacity ``ceil(Nquery * cfg.alloc_fac_neighbours)`` and ``offsets`` has
+    shape (Nquery + 1,). Query order and source IDs refer to the input order.
+    The final offset is the valid entry count; trailing index entries are -1.
+    Too little capacity raises an error that :func:`jztree.apply_fix` and
+    :func:`jztree.run_with_fixes` can fix. Under shard_map the same capacity is used on
+    each device, both in tree order and after returning results to their input owners.
+    Offsets are local to each device.
+
+    Radius values may vary without recompiling; boxsize and the config are static. Use
+    query_ball_reduction to reduce without allocating these lists.
+    """
+    cfg = QueryBallConfig() if cfg is None else cfg
+    target = part if part_query is None else part_query
+    pos, qpos = get_pos(part), get_pos(target)
+    if pos.dtype not in (jnp.float32, jnp.float64) or pos.dtype != qpos.dtype:
+        raise TypeError('Positions must have matching float32 or float64 dtype')
+    if pos.shape[-1] != qpos.shape[-1]:
+        raise ValueError('Source/query dimensions must match')
+    capacity = math.ceil(len(qpos)*cfg.alloc_fac_neighbours)
+    in_smap = in_shard_map_context()
+    if capacity >= 2**31 or get_num_total(part, default_to_length=not in_smap) >= 2**31:
+        raise ValueError('query_ball uses int32 indices and offsets')
+    radii = _query_radii(radius, target)
+    if len(pos) == 0 or len(qpos) == 0:
+        return BallNeighbours(jnp.full((capacity,), -1, jnp.int32), jnp.zeros((len(qpos)+1,), jnp.int32))
+
+    source, query = _search_particles(part, part_query, radius=radii)
+    search = jax.lax.stop_gradient(_prepare_query_ball(source, query, boxsize, 'input', cfg))
+    nq = len(search.query.pos)
+    # Queries in tree order (after a distributed sort their number differs from the input count).
+    valid_query = jnp.arange(nq) < get_num(search.query, default_to_length=True)
+
+    # Global input-order IDs of the (possibly remote) sources, written directly by the kernel.
+    source_ids = search.source_origin.idx
+    if in_smap:
+        starts = jnp.cumsum(search.origin_counts) - search.origin_counts
+        source_ids = source_ids + starts[search.source_origin.rank]
+
+    def run(offsets, fill):
+        return jax.ffi.ffi_call('QueryBall', (
+            jax.ShapeDtypeStruct((nq,), jnp.int32),
+            jax.ShapeDtypeStruct((capacity if fill else 0,), jnp.int32)))(
+            search.ilist.ispl, search.ilist.isrc, search.source_splits, search.source.pos, source_ids,
+            search.query_splits, search.query.pos, search.query.radius, offsets,
+            fill=fill, boxsize=np.float32(boxsize or 0))
+
+    counts, _ = run(jnp.zeros(nq, jnp.int32), False)
+    counts = jnp.where(valid_query, pcast_like(counts, search.query.pos), 0)
+    # Check the total before the int32 offsets can wrap, and before the fill kernel runs.
+    with jax.enable_x64():
+        total = jnp.sum(counts, dtype=jnp.int64)
+        counts = counts + raise_if(total > capacity,
+            "The neighbour list allocation of query_ball is too small (need: {need}, have: {have})",
+            need=total, have=capacity, fix="alloc_fac_neighbours")
+
+    counts_input = _restore_query_order(counts, search.query_origin, search.query_count, search.query,
+                                        'input', search.query_size)
+    offsets_input = jnp.concatenate((jnp.zeros(1, jnp.int32), jnp.cumsum(counts_input, dtype=jnp.int32)))
+    if not in_smap:
+        # Write every query's segment directly at its input-order position.
+        start = jnp.where(valid_query, offsets_input[search.query_origin.idx], capacity)
+        _, indices = run(start, True)
+        return BallNeighbours(indices, offsets_input)
+
+    # Distributed: fill in tree order, then return the segments to the query owners.
+    offsets = jnp.concatenate((jnp.zeros(1, jnp.int32), jnp.cumsum(counts, dtype=jnp.int32)))
+    _, indices = run(jnp.where(valid_query, offsets[:-1], capacity), True)
+    _, _, axis = get_rank_info()
+    parent = inverse_of_splits(offsets, capacity)
+    query_ids = search.query_origin.idx[parent]
+    (indices, query_ids), dev_spl = all_to_all_with_irank(
+        search.query_origin.rank[parent], (indices, query_ids), num=offsets[-1], axis_name=axis,
+        fix="alloc_fac_neighbours")
+    valid = jnp.arange(capacity) < dev_spl[-1]
+    order = jnp.argsort(jnp.where(valid, query_ids, jnp.iinfo(jnp.int32).max), stable=True)
+    indices = jnp.where(valid[order], indices[order], -1)
+    return BallNeighbours(indices, offsets_input)
