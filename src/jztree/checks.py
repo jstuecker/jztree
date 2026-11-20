@@ -146,8 +146,9 @@ def _reduce_over_ranks(packed, axes, ratio_offset):
     if ratio_offset is not None:
         ratio = jax.lax.bitcast_convert_type(gathered[:, ratio_offset:ratio_offset + 4], jnp.float32)
         score = jnp.where(failed, ratio, -jnp.inf)
-    rank = jnp.argmax(score).astype(jnp.int32)
-    nfailed = jnp.sum(failed).astype(jnp.int32)
+    # explicit int32: raise_if may be traced inside jax.enable_x64()
+    rank = jax.lax.argmax(score, 0, jnp.int32)
+    nfailed = jnp.sum(failed, dtype=jnp.int32)
     return jnp.concatenate([
         _to_bytes(jnp.any(failed)), gathered[rank, 1:], _to_bytes(rank), _to_bytes(nfailed)
     ])

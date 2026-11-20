@@ -42,7 +42,7 @@ def test_message_and_info():
     assert check_info(RuntimeError("unrelated")) is None
 
 def test_cpu_handler():
-    with jax.default_device(jax.devices("cpu")[0]):
+    with jax.default_device(jax.local_devices(backend="cpu")[0]):
         with pytest.raises(RuntimeError, match=r"need: 25, have: 10"):
             toy_jit(jnp.int32(25), ToyConfig()).block_until_ready()
         assert int(toy_jit(jnp.int32(5), ToyConfig())) == 5
