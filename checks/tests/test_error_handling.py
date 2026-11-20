@@ -128,6 +128,14 @@ def test_run_with_fixes():
     out, cfg = jz.run_with_fixes(f, ToyConfig(alloc_fac=0.5), verbose=False)
     assert int(out) == 25 and cfg.alloc_fac >= 2.5 and len(calls) == 2  # 10*alloc_fac >= 25
 
+    # The first attempt may run an already compiled function (on CPU, JAX then raises a ValueError)
+    cfg = ToyConfig(alloc_fac=1.5)
+    toy_jit(jnp.int32(5), cfg)
+    out, cfg = jz.run_with_fixes(lambda c: toy_jit(jnp.int32(25), c), cfg, verbose=False)
+    assert int(out) == 25
+    with pytest.raises(ValueError, match="unrelated"):  # other errors are not swallowed
+        jz.run_with_fixes(lambda c: (_ for _ in ()).throw(ValueError("unrelated")), cfg)
+
 def test_skip_checks_and_static_predicates():
     set_skip_checks(True)
     jax.clear_caches()

@@ -321,12 +321,14 @@ def run_with_fixes(f: Callable[[_Config], Any], cfg: _Config, max_tries: int = 1
                    margin: float = 0.1, verbose: bool = True) -> tuple[Any, _Config]:
     """Call f(cfg), increasing allocations with :func:`apply_fix` until it succeeds.
 
-    Returns (result, cfg) with the config that worked. Errors that are not fixable are raised.
+    Returns (result, cfg) with the config that worked. Errors that are not failed checks (or
+    cannot be fixed in cfg) are raised.
     """
     for _ in range(max_tries - 1):
         try:
             return jax.block_until_ready(f(cfg)), cfg
-        except jax.errors.JaxRuntimeError as e:
+        except (jax.errors.JaxRuntimeError, ValueError) as e:
+            # On CPU, calling an already compiled function again raises a ValueError instead
             new = apply_fix(cfg, e, margin=margin, verbose=verbose)
             if new == cfg:
                 raise RuntimeError("apply_fix did not change the config") from e
