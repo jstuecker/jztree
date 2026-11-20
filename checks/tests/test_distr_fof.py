@@ -154,7 +154,6 @@ def test_discodj_fof():
 
         part = pad_particles(part, int(part.num_total // ndev * 0.5))
         cfg = FofConfig()
-        cfg.tree.alloc_fac_nodes = 1.2
         part_fof, cata = fof_and_catalogue(part, rlink=rlink, boxsize=boxsize, cfg=cfg)
         return part_fof, cata
     distr_fof = expanding_shard_map(distr_fof, mesh=mesh, jit=True)
@@ -201,7 +200,6 @@ def test_cosmo_fof_partition(request):
     replicated = NamedSharding(mesh8, P())
     local = NamedSharding(mesh1, P())
     cfg = FofConfig()
-    cfg.tree.alloc_fac_nodes = 1.2
     print(f"COSMO_FOF_CONFIG ngrid={ngrid} seed=0 boxsize={boxsize} "
           f"a_ini=0.02 a_end=1 lpt_order=1 PM_res={ngrid} assignment=FFI "
           f"steps={n_steps} stepper=bullfrog simulation_padding=0.25 "

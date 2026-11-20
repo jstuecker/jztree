@@ -16,9 +16,9 @@ from .data import Pos, RankIdx, get_pos, get_num, get_num_total, pad_particles_b
 from .tree import grouped_dense_interaction_list, zsort_and_tree_multi_type
 from .tree import distr_grouped_dense_interaction_list, simplify_interaction_list, zsort_and_tree
 from .tools import masked_inverse, inverse_of_splits
-from .jax_ext import pcast_vma, pcast_like, tree_map_by_len
+from .jax_ext import empty_like, pcast_vma, pcast_like, tree_map_by_len
 from .checks import raise_if
-from .comm import get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
+from .comm import comm_buffer_size, get_rank_info, in_shard_map_context, all_to_all_request_children, all_to_all_with_irank
 from .comm import all_to_all_with_splits
 from .stats import stats_callback, AllocStats, InteractionStats
 
@@ -190,17 +190,19 @@ def _segment_sort(spl, key, val, smem_size=512):
 
 def _neighbour_dual_walk(th: TreeHierarchy, get_node_data: Callable, filter_nodes: Callable,
                          alloc_fac_ilist: float, return_counts: bool = False,
-                         store_distances: bool = True):
+                         store_distances: bool = True, alloc_fac_comm_nodes: float = 1.):
     """Dual tree walk shared by kNN and radius queries.
 
-    get_node_data(level) returns the per-node payload that is exchanged between devices and
+    get_node_data(level, size) returns the per-node payload (arrays of length size) that is
+    exchanged between devices and
     filter_nodes(ilist, parent_spl, node_data) builds the next level's interaction list.
     """
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
     nlevels = th.num_planes()
-    size = th.size()
+    # Under multi-GPU the node arrays also hold the nodes of other ranks: reserve extra space
+    size = comm_buffer_size(th.size(), alloc_fac_comm_nodes) if in_smap else th.size()
 
     # initialize top-level interaction list
     if in_smap:
@@ -227,13 +229,13 @@ def _neighbour_dual_walk(th: TreeHierarchy, get_node_data: Callable, filter_node
         
         parent_spl = spl_n2n.get(level+1, size+1)
 
-        node_data = get_node_data(level)
+        node_data = get_node_data(level, size)
 
         if in_smap:
             # Request the remote node data that we need to interact with
             (node_data, ids), parent_spl, dev_spl = all_to_all_request_children(
                 ilist.dev_spl, ilist.ids, parent_spl, (node_data, jnp.arange(size, dtype=jnp.int32)),
-                axis_name=axis_name, fix_parent="alloc_fac_nodes", fix_child="alloc_fac_nodes"
+                axis_name=axis_name, fix_parent="alloc_fac_comm_nodes", fix_child="alloc_fac_comm_nodes"
             )
             stats_callback("allocation", AllocStats.record_filled_nodes_interaction, dev_spl[-1], size)
 
@@ -252,19 +254,20 @@ def _neighbour_dual_walk(th: TreeHierarchy, get_node_data: Callable, filter_node
         (ilist, counts), unroll=True)
     return (ilist, counts) if return_counts else ilist
 
-@jitable(static_argnames=('k', 'boxsize', 'alloc_fac_ilist', 'return_counts', 'sort_ilist'), smap={'in_specs': (P(-1), None, None, None, None, None), 'static_argnames': ('k', 'boxsize', 'alloc_fac_ilist', 'return_counts', 'sort_ilist')})
+@jitable(static_argnames=('k', 'boxsize', 'alloc_fac_ilist', 'alloc_fac_comm_nodes', 'return_counts', 'sort_ilist'), smap={'in_specs': (P(-1), None, None, None, None, None), 'static_argnames': ('k', 'boxsize', 'alloc_fac_ilist', 'alloc_fac_comm_nodes', 'return_counts', 'sort_ilist')})
 def _knn_dual_walk(th: TreeHierarchy, k: int, boxsize: float | None = None,
-                   alloc_fac_ilist: float = 32., return_counts: bool = False,
-                   sort_ilist: bool = True) -> InteractionList | tuple[InteractionList, jax.Array]:
-    def get_node_data(level):
-        return KnnNodeData(bounds=th.bounds.get(level, th.size()),
-                           npart=th.npart(level, size=th.size(), ptype=0))
+                   alloc_fac_ilist: float = 32., alloc_fac_comm_nodes: float = 1.,
+                   return_counts: bool = False, sort_ilist: bool = True) -> InteractionList | tuple[InteractionList, jax.Array]:
+    def get_node_data(level, size):
+        return KnnNodeData(bounds=th.bounds.get(level, size),
+                           npart=th.npart(level, size=size, ptype=0))
 
     def filter_nodes(ilist, parent_spl, node_data):
         return _knn_node2node_ilist(ilist, parent_spl, node_data, k=k, boxsize=boxsize,
                                     sort_ilist=sort_ilist)
 
-    return _neighbour_dual_walk(th, get_node_data, filter_nodes, alloc_fac_ilist, return_counts)
+    return _neighbour_dual_walk(th, get_node_data, filter_nodes, alloc_fac_ilist, return_counts,
+                                alloc_fac_comm_nodes=alloc_fac_comm_nodes)
 
 
 def _query_node_radii(th: TreeHierarchy, query_radius, query_type):
@@ -284,14 +287,14 @@ def _query_node_radii(th: TreeHierarchy, query_radius, query_type):
     return node_radius2
 
 
-@jitable(static_argnames=('boxsize', 'alloc_fac_ilist', 'query_type'))
+@jitable(static_argnames=('boxsize', 'alloc_fac_ilist', 'alloc_fac_comm_nodes', 'query_type'))
 def _query_ball_dual_walk(th: TreeHierarchy, query_radius, query_type=0,
-                          boxsize: float | None = None, alloc_fac_ilist: float = 32.) -> InteractionList:
+                          boxsize: float | None = None, alloc_fac_ilist: float = 32.,
+                          alloc_fac_comm_nodes: float = 1.) -> InteractionList:
     """Leaf interaction list for radius queries, using the largest query radius per node."""
-    size = th.size()
     node_radius2 = _query_node_radii(th, query_radius, query_type)
 
-    def get_node_data(level):
+    def get_node_data(level, size):
         return th.bounds.get(level, size), node_radius2.get(level, size)
 
     def filter_nodes(ilist, parent_spl, node_data):
@@ -299,7 +302,7 @@ def _query_ball_dual_walk(th: TreeHierarchy, query_radius, query_type=0,
         return _query_ball_node2node_ilist(ilist, parent_spl, bounds, radius2, boxsize=boxsize)
 
     return _neighbour_dual_walk(th, get_node_data, filter_nodes, alloc_fac_ilist,
-                                store_distances=False)
+                                store_distances=False, alloc_fac_comm_nodes=alloc_fac_comm_nodes)
 
 
 class _NeighbourSearch(NamedTuple):
@@ -374,11 +377,16 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
 
     # Request particle data for interactions
     spl = th.splits_leaf_to_part(ptype=0)
+    num_leaf_nodes = len(spl)
     reverse_plan = None
     if in_smap:
+        # The buffer for the sources also holds those of other ranks
+        data = (partz, origin)
         exchanged = all_to_all_request_children(
-            ilist.dev_spl, ilist.ids, spl, (partz, origin), axis_name=axis_name,
-            fix_parent="alloc_fac_nodes", fix_child="padding", return_plan=return_plan
+            ilist.dev_spl, ilist.ids, spl, data, axis_name=axis_name,
+            output=empty_like(data, new_size=comm_buffer_size(len(origin.idx), cfg.alloc_fac_comm_particles)),
+            fix_parent="alloc_fac_comm_nodes", fix_child="alloc_fac_comm_particles",
+            return_plan=return_plan
         )
         (partz_req, origin_req), spl, dev_spl = exchanged[:3]
         if return_plan:
@@ -388,7 +396,7 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
             dev_spl[-1], len(origin_req.idx)
         )
 
-        ilist = ilist.without_remote_query_points(rank)
+        ilist = ilist.without_remote_query_points(rank, size=num_leaf_nodes)
     else:
         partz_req, origin_req = partz, origin
 
@@ -496,7 +504,7 @@ def knn(
     in_smap = in_shard_map_context()
     def build_ilist(th, query):
         return _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
-                              sort_ilist=cfg.sort_ilist)
+                              alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes, sort_ilist=cfg.sort_ilist)
     search = _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ilist)
     partz_req, partz_q, origin_req = search.source, search.query, search.source_origin
     ilist, spl, spl_q = search.ilist, search.source_splits, search.query_splits
@@ -580,7 +588,8 @@ def _prepare_query_ball(source, query, boxsize, output_order, cfg, return_plan=F
     """Neighbour search setup for radius queries (_SearchParticles with query-owned radius)."""
     def build_ilist(th, query_particles):
         return _query_ball_dual_walk(th, query_particles.radius, query_type=0 if query is None else 1,
-                                    boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist)
+                                    boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
+                                    alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes)
     return _prepare_neighbour_search(source, query, None, cfg, output_order, build_ilist, return_plan)
 
 
@@ -845,7 +854,7 @@ def _neighbour_reduction(part, k, reduction_type, source_fields, query_fields,
     else:
         def build_ilist(th, query_particles):
             return _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
-                                  sort_ilist=cfg.sort_ilist)
+                                  alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes, sort_ilist=cfg.sort_ilist)
         search = _prepare_neighbour_search(source, query, th, cfg, output_order, build_ilist,
                                            return_plan=scatter)
     result = _reduce_neighbours(search, params, reduction_type, source_fields.shape, query_fields.shape,

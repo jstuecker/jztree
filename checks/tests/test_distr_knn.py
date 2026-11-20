@@ -15,7 +15,6 @@ mesh = jax.sharding.Mesh(jax.devices(), ('gpus',), axis_types=(AxisType.Auto))
 @pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
 def test_distr_knn():
     cfg = KNNConfig()
-    cfg.tree.alloc_fac_nodes = 2.0
 
     part = ics.uniform_particles.smap(mesh, jit=True)(1000000, npad=400000)
 
@@ -34,7 +33,6 @@ def test_distr_knn():
 @pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
 def test_distr_query():
     cfg = KNNConfig()
-    cfg.tree.alloc_fac_nodes = 2.0
 
     part = ics.uniform_particles.smap(mesh, jit=True)(1000000, npad=400000)
     partq = ics.uniform_particles.smap(mesh, jit=True)(1200000, npad=500000, seed=100)
@@ -65,7 +63,7 @@ def test_distr_reduction(mode):
     query = ics.uniform_particles.smap(mesh, jit=True)(137, npad=npad, seed=125)
     sf, qf = part.pos[..., :2], query.pos[..., :3]
     cfg = KNNConfig()
-    cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+    _full_exchange(cfg)
     reduction = PolynomialKDE(mode=mode, smoothing_fraction=.8)
 
     def loss(x, y, source_fields, query_fields, nx, ny):
@@ -103,7 +101,6 @@ def test_distr_reduction(mode):
 def test_distr_query_ball(separate):
     """Distributed neighbour lists (returned to the query owners) match one-device lists."""
     cfg = QueryBallConfig()
-    cfg.tree.alloc_fac_nodes = 2.0
     part = ics.uniform_particles.smap(mesh, jit=True)(100000, npad=40000)
     partq = ics.uniform_particles.smap(mesh, jit=True)(30000, npad=12000, seed=100) if separate else None
     target = partq if separate else part
@@ -135,6 +132,13 @@ def test_distr_query_ball(separate):
 # extra_pad_fac and jz.run_with_fixes have to provide the space for the particle exchange.
 
 NPART, NQUERY, NPAD_SMALL = 4000, 900, 100
+
+
+def _full_exchange(cfg):
+    """Tiny fixtures request (nearly) all nodes and particles from every rank."""
+    cfg.alloc_fac_comm_nodes = 2. * jax.device_count()
+    cfg.alloc_fac_comm_particles = 2. * jax.device_count()
+    return cfg
 
 
 def _fetch(x):
@@ -179,13 +183,13 @@ def test_query_ball_extra_pad(separate):
         return knn.query_ball.smap(mesh, jit=True)(p, radius, part_query=q if separate else None, cfg=cfg)
 
     ref_cfg = QueryBallConfig()
-    ref_cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+    _full_exchange(ref_cfg)
     expected = run(ref_part, ref_query, ref_target, ref_cfg)
     cfg = QueryBallConfig(extra_pad_fac=0.001)
-    cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+    _full_exchange(cfg)
     result, fixed = jz.run_with_fixes(lambda c: run(part, query, target, c), cfg, verbose=False)
     assert result.offsets.shape[-1] == target.pos.shape[1] + 1
-    assert jax.device_count() == 1 or fixed.extra_pad_fac > cfg.extra_pad_fac
+    assert jax.device_count() == 1 or fixed != cfg
     for a, b in zip(_ball_lists(result, target), _ball_lists(expected, ref_target)):
         np.testing.assert_array_equal(a, b)
 
@@ -212,7 +216,7 @@ def test_reduction_extra_pad(kind, mode):
 
     def config(**kwargs):
         cfg = (KNNConfig if kind == 'knn' else QueryBallConfig)(**kwargs)
-        cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+        _full_exchange(cfg)
         return cfg
 
     expected = run(ref_part, ref_query, config())
@@ -237,10 +241,10 @@ def test_query_ball_fixes_distributed():
         return knn.query_ball.smap(mesh, jit=True)(p, radius, cfg=cfg)
 
     generous = QueryBallConfig(alloc_fac_neighbours=200.)
-    generous.tree.alloc_fac_nodes = 2. * jax.device_count()
+    _full_exchange(generous)
     expected = run(ref_part, generous)
     small = QueryBallConfig(alloc_fac_ilist=1., alloc_fac_neighbours=2., extra_pad_fac=0.001)
-    small.tree.alloc_fac_nodes = 2. * jax.device_count()
+    _full_exchange(small)
     result, fixed = jz.run_with_fixes(lambda c: run(part, c), small, max_tries=40, verbose=False)
     assert fixed.alloc_fac_ilist > small.alloc_fac_ilist
     assert fixed.alloc_fac_neighbours > small.alloc_fac_neighbours

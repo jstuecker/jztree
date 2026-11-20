@@ -469,6 +469,10 @@ def all_to_all_request(
     invsort = jnp.zeros_like(isort).at[isort].set(jnp.arange(len(isort), dtype=isort.dtype))
     return jax.tree.map(lambda xi: xi[invsort], xsort)
 
+def comm_buffer_size(base_size: int, factor: float) -> int:
+    """Capacity of a buffer for remote data: ``factor`` times the local size (never smaller)."""
+    return max(int(base_size), int(np.ceil(base_size * factor)))
+
 def all_to_all_request_children(
     dev_spl: jax.Array,
     indices: jax.Array,

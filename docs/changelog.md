@@ -25,12 +25,18 @@
 
 * Use fitted bounding boxes instead of Morton-node bounds, improving speed in
   most cases and making tree searches less prone to edge cases.
-* Disable tree regularization by default in kNN as well (it was already off for FoF). With
-  bounding boxes it is no longer needed to avoid slowdowns from very large nodes. It remains
-  available as an opt-in, `cfg.tree.regularization = RegularizationConfig()`, and can still
-  speed up strongly centrally concentrated distributions such as a Gaussian by about 30-60%
-  (see the figure below). For grid, uniform and cosmological particles it gives no benefit and
-  costs 2-6%.
+* Keep tree regularization on by default in kNN (it is off for FoF). Without it, strongly
+  clustered distributions (Gaussian, haloes, cuspy cores) need several times more node and
+  interaction-list space on multiple GPUs; on 2x4 GPUs, regularization reduced the extra node
+  allocation a Gaussian needed from ~4.3x to ~1.4x. Switch it off with
+  `cfg.tree.regularization = None`.
+* Split communication buffers from local geometry allocations in multi-GPU kNN and FoF:
+  `alloc_fac_nodes` only has to fit the local tree, while the new `alloc_fac_comm_nodes` (1.5) and
+  `alloc_fac_comm_particles` (1.25) set the extra capacity (multiples of the local node and
+  particle array sizes) for the nodes and particles received from other ranks, as in jzfmm.
+  The default kNN `alloc_fac_nodes` is now 1.1 (as for FoF, which uses the same tree
+  parameters) and `alloc_fac_ilist` 200. Extreme distributions (strong central cusps, clumps) or
+  large k (>~64) may need larger factors; failed checks name the factor to increase.
 * Allocate only requested kNN outputs. Request all radii, all indices, or only
   the kth neighbour using `rmax`, `imax`, or `rmax_imax`; the default is unchanged.
 * Provide consistent JIT and shard-map compilation helpers, keyword-only
@@ -59,7 +65,7 @@
   to send more of them than its padded arrays can hold. The surplus was silently replaced by
   copies of another particle, which could merge isolated particles into groups (e.g. a Gaussian
   distribution on 8 GPUs with little padding). This now raises an allocation error whose fix is
-  more padding (or `alloc_fac_nodes` for nodes).
+  more padding (`alloc_fac_comm_particles` for the received particles, `alloc_fac_comm_nodes` for nodes).
 * Fix leaf detection for trees with several particle types (kNN with separate query
   points): the leaf-boundary kernel miscounted the particles of each type, which created
   unnecessary leaf splits and, in other cases, leaves above `max_leaf_size`. The hierarchy

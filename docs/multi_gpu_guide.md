@@ -232,8 +232,6 @@ def get_mean_neighbour_rad(N, npad):
     def get_rmean(rnn, **kwargs):
         return jnp.mean(rnn[:,1:], axis=-1)
 
-    cfg = jz.config.KNNConfig()
-    cfg.tree.alloc_fac_nodes = 2.0
     rmean = jz.knn.knn(part, k=9, result="reduce", reduce_func=get_rmean)
 
     return part, rmean

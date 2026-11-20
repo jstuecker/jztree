@@ -20,9 +20,7 @@ def get_mesh(ndev=-1):
 def bench_distr_knn(jax_bench, N):
     cfg = KNNConfig()
 
-    pad, nfac = (1.0, 4.0) if N <= 1e7 else (0.6, 2.5)
-
-    cfg.tree.alloc_fac_nodes = nfac
+    pad = 1.0 if N <= 1e7 else 0.6
 
     ndev = jax.device_count()
 
@@ -44,10 +42,9 @@ def bench_distr_knn(jax_bench, N):
 @pytest.mark.parametrize("N", (int(1e6), int(3e6), int(1e7), int(3e7), int(1e8)))
 @pytest.mark.skipif(jax.device_count() <= 1, reason="Requires multiple devices")
 def bench_gaus(jax_bench, N):
-    pad, nfac = (1.0, 4.0) if N <= 1e7 else (0.6, 2.5)
+    pad = 1.0 if N <= 1e7 else 0.6
 
     cfg = KNNConfig()
-    cfg.tree.alloc_fac_nodes = nfac
 
     ndev = jax.device_count()
 
@@ -71,7 +68,6 @@ def bench_distr_knn_steps(jax_bench):
     N = int(1e7)
 
     cfg = KNNConfig()
-    cfg.tree.alloc_fac_nodes = 4.0
 
     ndev = jax.device_count()
 

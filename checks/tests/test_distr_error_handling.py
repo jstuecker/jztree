@@ -61,10 +61,8 @@ def distr_knn(part, cfg):
     return squeeze_any((rnn, inn), rnn.shape[1], part.num, part.num_total)
 
 def knn_cfg(**kwargs):
-    """Default kNN config with enough node allocation for the node exchange between ranks."""
-    cfg = KNNConfig(**kwargs)
-    cfg.tree.alloc_fac_nodes = 2.0
-    return cfg
+    """Default kNN config"""
+    return KNNConfig(**kwargs)
 
 def gaussian_fof(cfg, npad=1024*64):
     def f(seed):

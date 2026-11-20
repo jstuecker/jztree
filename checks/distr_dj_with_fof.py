@@ -50,7 +50,6 @@ def myprint(*args, on_all = False, **kwargs):
 def main():
     with jz.stats.statistics() as stats:
         cfg = jz.config.FofConfig()
-        cfg.tree.alloc_fac_nodes = 1.25
 
         t0 = time.time()
         myprint("Compiling...")

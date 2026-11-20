@@ -16,7 +16,8 @@ from .tools import bucket_prefix_sum, masked_to_dense
 from .tree import zsort, grouped_dense_interaction_list, build_tree_hierarchy
 from .tree import simplify_interaction_list, zsort_and_tree, distr_grouped_dense_interaction_list
 from .comm import pytree_len, all_to_all_with_irank, all_to_all_request
-from .comm import all_to_all_request_children, all_to_all_with_splits
+from .jax_ext import empty_like
+from .comm import comm_buffer_size, all_to_all_request_children, all_to_all_with_splits
 from .comm import in_shard_map_context
 from .jax_ext import pcast_vma, pcast_like, get_rank_info, tree_map_by_len
 from .jax_ext import get_vma
@@ -396,13 +397,14 @@ def _distr_detect_new_cross_task_links(igroup, igroup_new, origin_group, dev_spl
 #                                          Distributed FoF                                         #
 # ------------------------------------------------------------------------------------------------ #
 
-@jitable(static_argnames=('alloc_fac_ilist', 'boxsize', 'rlink', 'size_links'))
+@jitable(static_argnames=('alloc_fac_ilist', 'alloc_fac_comm_nodes', 'boxsize', 'rlink', 'size_links'))
 def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0., 
-                         alloc_fac_ilist = 32, size_links = None
+                         alloc_fac_ilist = 32, alloc_fac_comm_nodes = 1., size_links = None
                         ) -> Tuple[FofNodeData, InteractionList, PackedArray]:
     rank, ndev, axis_name = get_rank_info()
 
-    size = th.size()
+    # Node arrays also hold the nodes of other ranks: reserve extra space for them
+    size = comm_buffer_size(th.size(), alloc_fac_comm_nodes)
     if size_links is  None:
         size_links = size
 
@@ -450,7 +452,7 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         # Request the remote node children that we need to interact with
         (geometry, ids, pid), parent_spl, dev_spl = all_to_all_request_children(
             ilist.dev_spl, ilist.ids, parent_spl, (geometry, jnp.arange(size, dtype=jnp.int32), pid),
-            axis_name=axis_name, fix_parent="alloc_fac_nodes", fix_child="alloc_fac_nodes"
+            axis_name=axis_name, fix_parent="alloc_fac_comm_nodes", fix_child="alloc_fac_comm_nodes"
         )
 
         stats_callback("allocation", AllocStats.record_filled_nodes_interaction, dev_spl[-1], size)
@@ -476,14 +478,17 @@ def _distr_fof_dual_walk(th: TreeHierarchy, rlink: float, boxsize: float = 0.,
         0, th.num_planes(), handle_plane, (igroup, ilist, link_data)
     )
 
-    node_data = FofNodeData(igroup, spl=l2p, bounds=bounds.get(0, size))
+    # The leaf-to-leaf step only needs the local leaf nodes
+    num_leaves = len(l2p) - 1
+    node_data = FofNodeData(igroup[:num_leaves], spl=l2p, bounds=bounds.get(0, num_leaves))
 
     return node_data, ilist, link_data
 
-@jitable(static_argnames=('rlink', 'boxsize', 'block_size'))
+@jitable(static_argnames=('rlink', 'boxsize', 'block_size', 'alloc_fac_comm_particles'))
 def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
                         link_data: PackedArray, posz: jax.Array,
-                        rlink: float, boxsize: float = 0., block_size=32) -> Label:
+                        rlink: float, boxsize: float = 0., block_size=32,
+                        alloc_fac_comm_particles: float = 1.) -> Label:
     # We distinguish between global Labels that point to the global root particle
     # and local segment labels that point towards a locally known particle that has the
     # same group
@@ -497,12 +502,16 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
     )
 
     numpart = node_data.spl[-1]
+    size_local = size
+    size = comm_buffer_size(size_local, alloc_fac_comm_particles) # also holds remote particles
+    data = (posz, jnp.arange(size_local, dtype=jnp.int32))
     (posz, pids), spl, dev_spl = all_to_all_request_children(
-        ilist.dev_spl, ilist.ids, node_data.spl, (posz, jnp.arange(size, dtype=jnp.int32)), axis_name=axis_name,
-        fix_parent="alloc_fac_nodes", fix_child="padding"
+        ilist.dev_spl, ilist.ids, node_data.spl, data, output=empty_like(data, new_size=size),
+        axis_name=axis_name, fix_parent="alloc_fac_comm_nodes", fix_child="alloc_fac_comm_particles"
     )
 
     stats_callback("allocation", AllocStats.record_filled_part_interactions, dev_spl[-1], size)
+    iseg = jnp.pad(iseg, (0, size - size_local))
 
     # Treat remote nodes as roots
     irank = inverse_of_splits(dev_spl, size)
@@ -538,7 +547,8 @@ def _distr_fof_leaf2leaf(node_data: FofNodeData, ilist: InteractionList,
         labels,
         Label(-1, -1)
     )
-    labels.ilocal_segment = iseg_new
+    labels = jax.tree.map(lambda x: x[:size_local], labels)
+    labels.ilocal_segment = iseg_new[:size_local]
 
     return labels
 
@@ -908,10 +918,11 @@ def distr_fof_labels(
 
     node_data, ilist, link_data = _distr_fof_dual_walk(
         th, rlink=rlink, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
-        size_links=int(cfg.alloc_fac_distr_links * len(posz))
+        alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes, size_links=int(cfg.alloc_fac_distr_links * len(posz))
     )
 
-    labels = _distr_fof_leaf2leaf(node_data, ilist, link_data, posz, rlink=rlink, boxsize=boxsize)
+    labels = _distr_fof_leaf2leaf(node_data, ilist, link_data, posz, rlink=rlink, boxsize=boxsize,
+                                  alloc_fac_comm_particles=cfg.alloc_fac_comm_particles)
 
     if linearize_labels:
         num = jax.lax.all_gather(jnp.sum(~jnp.isnan(posz[...,0]), axis=0), axis_name)

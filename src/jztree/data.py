@@ -533,18 +533,20 @@ class InteractionList:
 
     has_separate_query_and_source_indices: bool = static_field(default=False)
 
-    def without_remote_query_points(self, rank: int) -> 'InteractionList':
+    def without_remote_query_points(self, rank: int, size: int | None = None) -> 'InteractionList':
         """
         By default the interaction list carries remote and local points both on ispl so that
         query and source indices are consistent.
         However, this function redefines the interaction list so that ispl is only defined for 
-        local query points, but interaction indices may still point to remote points
+        local query points, but interaction indices may still point to remote points.
+        ispl gets the length ``size`` (default: unchanged), e.g. the number of local query nodes + 1
+        if the node arrays were enlarged to hold remote nodes.
         """
         assert not self.has_separate_query_and_source_indices
         idx = jnp.arange(len(self.ispl), dtype=jnp.int32)
         mask = (idx >= self.dev_spl[rank]) & (idx <= self.dev_spl[rank+1])
         ispl_new = jnp.compress(
-            mask, self.ispl, size=len(self.ispl), fill_value=self.ispl[self.dev_spl[rank+1]]
+            mask, self.ispl, size=len(self.ispl) if size is None else size, fill_value=self.ispl[self.dev_spl[rank+1]]
         )
         return replace(self, ispl=ispl_new, has_separate_query_and_source_indices=True)
 
