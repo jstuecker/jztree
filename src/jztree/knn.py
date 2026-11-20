@@ -648,7 +648,10 @@ def query_ball(part: jax.Array | Pos, radius: jax.Array | float, boxsize: float 
         return BallNeighbours(jnp.full((capacity,), -1, jnp.int32), jnp.zeros((len(qpos)+1,), jnp.int32))
 
     source, query = _search_particles(part, part_query, radius=radii)
-    search = jax.lax.stop_gradient(_prepare_query_ball(source, query, boxsize, 'input', cfg))
+    search = _prepare_query_ball(source, query, boxsize, 'input', cfg)
+    # stop_gradient maps over all leaves, which would turn the static input sizes into tracers
+    search = jax.lax.stop_gradient(search)._replace(
+        query_size=search.query_size, source_size=search.source_size)
     nq = len(search.query.pos)
     # Queries in tree order (after a distributed sort their number differs from the input count).
     valid_query = jnp.arange(nq) < get_num(search.query, default_to_length=True)

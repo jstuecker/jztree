@@ -126,3 +126,84 @@ def test_distr_query_ball(separate):
             np.testing.assert_array_equal(got, np.sort(ref_ids[ref_off[g]:ref_off[g+1]]))
         assert np.all(ids[d, offsets[d, num[d]]:] == -1)
         start += num[d]
+
+
+# The following tests also run on a single device: the mesh then has one rank, but the code still
+# takes the shard_map paths (exchanges, internal padding, checks reduced over ranks).
+
+def _ball_lists(res, target):
+    """Sorted neighbour lists of all valid queries of a shard-mapped query_ball result."""
+    ids, offsets, num = np.asarray(res.indices), np.asarray(res.offsets), np.asarray(target.num)
+    return [np.sort(ids[d, offsets[d, i]:offsets[d, i+1]]) for d in range(len(num)) for i in range(num[d])]
+
+
+@pytest.mark.parametrize('separate', [False, True], ids=['self', 'part_query'])
+def test_query_ball_extra_pad(separate):
+    """Internal padding (extra_pad_fac) does not change radius-query results."""
+    from jztree.config import QueryBallConfig
+    part = ics.uniform_particles.smap(mesh, jit=True)(4000, npad=1000)
+    partq = ics.uniform_particles.smap(mesh, jit=True)(900, npad=300, seed=7) if separate else None
+    target = partq if separate else part
+    radius = jnp.full(target.pos.shape[:2], .05, target.pos.dtype)
+
+    def run(extra_pad_fac):
+        cfg = QueryBallConfig(extra_pad_fac=extra_pad_fac)
+        cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+        return knn.query_ball.smap(mesh, jit=True)(part, radius, part_query=partq, cfg=cfg)
+
+    plain, padded = run(None), run(.25)
+    assert padded.offsets.shape == plain.offsets.shape
+    for a, b in zip(_ball_lists(padded, target), _ball_lists(plain, target)):
+        np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize('mode', ['gather', 'scatter'])
+@pytest.mark.parametrize('kind', ['knn', 'ball'])
+def test_reduction_extra_pad(kind, mode):
+    """Internal padding does not change reductions; outputs keep the input length."""
+    from jztree.config import QueryBallConfig
+    from jztree.neighbour_reductions import GaussianKDE
+    part = ics.uniform_particles.smap(mesh, jit=True)(4000, npad=1000)
+    query = ics.uniform_particles.smap(mesh, jit=True)(900, npad=300, seed=7)
+    fields = part.pos[..., :1] if mode == 'gather' else query.pos[..., :1]
+    radius = jnp.full(query.pos.shape[:2], .06, query.pos.dtype)
+    receiver = part if mode == 'scatter' else query
+    kwargs = {'source_fields': fields} if mode == 'gather' else {'query_fields': fields}
+
+    def run(extra_pad_fac):
+        if kind == 'knn':
+            cfg = KNNConfig(extra_pad_fac=extra_pad_fac)
+            cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+            return knn.knn_reduction.smap(mesh, jit=True)(
+                part, 17, GaussianKDE(mode=mode), part_query=query, cfg=cfg, **kwargs)
+        cfg = QueryBallConfig(extra_pad_fac=extra_pad_fac)
+        cfg.tree.alloc_fac_nodes = 2. * jax.device_count()
+        return knn.query_ball_reduction.smap(mesh, jit=True)(
+            part, radius, GaussianKDE(mode=mode), part_query=query, cfg=cfg, **kwargs)
+
+    plain, padded = run(None), run(.25)
+    assert padded.shape == plain.shape
+    valid = lambda x: squeeze_any(x, x.shape[1], receiver.num, receiver.num_total)
+    np.testing.assert_allclose(valid(padded), valid(plain), rtol=2e-4, atol=1e-3)
+
+
+def test_query_ball_fixes_distributed():
+    """run_with_fixes grows the allocations of a shard-mapped query_ball, with identical results."""
+    import jztree as jz
+    from jztree.config import QueryBallConfig
+    part = ics.uniform_particles.smap(mesh, jit=True)(4000, npad=1000)
+    radius = jnp.full(part.pos.shape[:2], .05, part.pos.dtype)
+
+    def run(cfg):
+        return knn.query_ball.smap(mesh, jit=True)(part, radius, cfg=cfg)
+
+    generous = QueryBallConfig(alloc_fac_neighbours=200.)
+    generous.tree.alloc_fac_nodes = 2. * jax.device_count()
+    expected = run(generous)
+    small = QueryBallConfig(alloc_fac_ilist=1., alloc_fac_neighbours=2.)
+    small.tree.alloc_fac_nodes = 2. * jax.device_count()
+    result, fixed = jz.run_with_fixes(run, small, max_tries=20, verbose=False)
+    assert fixed.alloc_fac_ilist > small.alloc_fac_ilist
+    assert fixed.alloc_fac_neighbours > small.alloc_fac_neighbours
+    for a, b in zip(_ball_lists(result, part), _ball_lists(expected, part)):
+        np.testing.assert_array_equal(a, b)
