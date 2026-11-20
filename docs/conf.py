@@ -80,6 +80,23 @@ def _install_jax_stub():
 	jax_mod.experimental = experimental
 	jax_mod.ffi = ffi
 	jax_mod.jit = _identity_decorator
+
+	class _CustomDerivative:
+		"""Stand-in for jax.custom_jvp / jax.custom_vjp: calls the function unchanged."""
+		def __init__(self, fn):
+			self._fn = fn
+
+		def __call__(self, *args, **kwargs):
+			return self._fn(*args, **kwargs)
+
+		def defjvp(self, fn, *args, **kwargs):
+			return fn
+
+		def defvjp(self, *args, **kwargs):
+			return None
+
+	jax_mod.custom_jvp = _CustomDerivative
+	jax_mod.custom_vjp = _CustomDerivative
 	jax_mod.devices = lambda *_args, **_kwargs: []
 	jax_mod.enable_x64 = contextlib.nullcontext
 	jax_mod.debug = types.SimpleNamespace(print=lambda *args, **kwargs: None)
