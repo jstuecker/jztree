@@ -129,7 +129,7 @@ struct PrefetchList {
 template<class A, class B>
 struct Pair { A first; B second; };
 
-// ---- 2-array specialization ----
+// ---- 2-array specialization (data1 may be nullptr: second values are then zero) ----
 template <typename T0, typename T1>
 struct PrefetchList2 {
     T0 const* __restrict__ data0;
@@ -156,7 +156,7 @@ struct PrefetchList2 {
         int idx = icur + (threadIdx.x & (warpSize - 1));
         if (idx < iend) {
             local0 = data0[idx];
-            local1 = data1[idx];
+            local1 = data1 ? data1[idx] : T1{};
         }
     }
 
@@ -166,7 +166,7 @@ struct PrefetchList2 {
             int idx = icur + (threadIdx.x & (warpSize - 1));
             if (idx < iend) {
                 local0 = data0[idx];
-                local1 = data1[idx];
+                local1 = data1 ? data1[idx] : T1{};
             }
             loff = 0;
         }

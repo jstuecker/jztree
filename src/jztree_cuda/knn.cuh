@@ -549,7 +549,7 @@ __global__ void KnnNode2NodeFindRmax(
 }
 
 template <int pass, int dim, typename tvec>
-__global__ void KnnNode2NodeCountInsert(
+__global__ void NodePairCountInsert(
     ConstInteractionList par_ilist,
     const int* parent_spl,
     const Bounds<dim,tvec>* nodes,
@@ -588,7 +588,8 @@ __global__ void KnnNode2NodeCountInsert(
             int parentT = interaction.first;
             float r2T = interaction.second;
 
-            bool any_accept = syncthreads_or(r2T <= rmaxQ2);
+            // Without stored distances (radius queries) every parent pair is examined.
+            bool any_accept = !par_ilist.rad2 || syncthreads_or(r2T <= rmaxQ2);
             if(!any_accept) {
                 if(sorted_ilist) break;
                 continue;
@@ -617,13 +618,13 @@ __global__ void KnnNode2NodeCountInsert(
                             if(offset >= nmax)
                                 break; // We have run out of space, just return
 
-                            if(r2 == 0.f) {
+                            if(r2 == 0.f && sorted_ilist) {
                                 // For the direct neighbourhood we add a tiny contribution of the maximum
                                 // distance so that sorting guarantees that we start with the node itself
                                 r2 = 1e-10f*(float)bounds_maxdist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
                             }
 
-                            node_ilist.rad2[offset] = r2;
+                            if(node_ilist.rad2) node_ilist.rad2[offset] = r2;
                             node_ilist.isrc[offset] = itoff + j;
                         }
                         ncount += 1;
@@ -694,7 +695,7 @@ std::string KnnNode2NodeCount(
     }
 
     smem_alloc_size = blocksize_fill * 2*sizeof(Vec<dim,tvec>);
-    KnnNode2NodeCountInsert<0,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
+    NodePairCountInsert<0,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
         node_ilist_count + 1, node_ilist, // output
         0, boxsize, sort_ilist
@@ -729,7 +730,7 @@ std::string KnnNode2NodeInsert(
     InteractionList node_ilist = {const_cast<int32_t*>(node_ilist_spl), node_ilist_ioth, node_ilist_r2};
 
     size_t smem_alloc_size = blocksize_fill * 2*sizeof(Vec<dim,tvec>);
-    KnnNode2NodeCountInsert<1,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
+    NodePairCountInsert<1,dim,tvec><<< size_parents, blocksize_fill, smem_alloc_size, stream>>>(
         par_ilist, parent_spl, nodes, node_rmax2,
         nullptr, node_ilist, // output
         node_ilist_size, boxsize, sort_ilist
