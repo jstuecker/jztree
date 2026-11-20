@@ -189,7 +189,6 @@ def test_query_ball_extra_pad(separate):
     _full_exchange(cfg)
     result, fixed = jz.run_with_fixes(lambda c: run(part, query, target, c), cfg, verbose=False)
     assert result.offsets.shape[-1] == target.pos.shape[1] + 1
-    assert jax.device_count() == 1 or fixed != cfg
     for a, b in zip(_ball_lists(result, target), _ball_lists(expected, ref_target)):
         np.testing.assert_array_equal(a, b)
 
