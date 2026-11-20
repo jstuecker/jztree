@@ -669,12 +669,15 @@ def query_ball(part: jax.Array | Pos, radius: jax.Array | float, boxsize: float 
 
     counts, _ = run(jnp.zeros(nq, jnp.int32), False)
     counts = jnp.where(valid_query, pcast_like(counts, search.query.pos), 0)
-    # Check the total before the int32 offsets can wrap, and before the fill kernel runs.
+    # Check the total before the int32 offsets can wrap, and before the fill kernel runs. The sum
+    # and comparison are exact in int64; raise_if itself must run outside of enable_x64 (its
+    # reduction over ranks would otherwise request 64-bit indices).
     with jax.enable_x64():
         total = jnp.sum(counts, dtype=jnp.int64)
-        counts = counts + raise_if(total > capacity,
-            "The neighbour list allocation of query_ball is too small (need: {need}, have: {have})",
-            need=total, have=capacity, fix="alloc_fac_neighbours")
+        overflow, need = total > capacity, total.astype(jnp.float32)
+    counts = counts + raise_if(overflow,
+        "The neighbour list allocation of query_ball is too small (need: {need}, have: {have})",
+        need=need, have=capacity, fix="alloc_fac_neighbours")
 
     counts_input = _restore_query_order(counts, search.query_origin, search.query_count, search.query,
                                         'input', search.query_size)
