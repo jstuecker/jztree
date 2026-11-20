@@ -131,9 +131,18 @@ def test_distr_query_ball(separate):
 # The following tests also run on a single device: the mesh then has one rank, but the code still
 # takes the shard_map paths (exchanges, internal padding, checks reduced over ranks).
 
+def _fetch(x):
+    """Numpy copy of x. On clusters every process owns one device, so sharded arrays span
+    devices of other processes and must be gathered first (tiled: the global array)."""
+    if getattr(x, 'is_fully_addressable', True):
+        return np.asarray(x)
+    from jax.experimental.multihost_utils import process_allgather
+    return np.asarray(process_allgather(x, tiled=True))
+
+
 def _ball_lists(res, target):
     """Sorted neighbour lists of all valid queries of a shard-mapped query_ball result."""
-    ids, offsets, num = np.asarray(res.indices), np.asarray(res.offsets), np.asarray(target.num)
+    ids, offsets, num = _fetch(res.indices), _fetch(res.offsets), _fetch(target.num)
     return [np.sort(ids[d, offsets[d, i]:offsets[d, i+1]]) for d in range(len(num)) for i in range(num[d])]
 
 
@@ -184,7 +193,7 @@ def test_reduction_extra_pad(kind, mode):
     plain, padded = run(None), run(.25)
     assert padded.shape == plain.shape
     valid = lambda x: squeeze_any(x, x.shape[1], receiver.num, receiver.num_total)
-    np.testing.assert_allclose(valid(padded), valid(plain), rtol=2e-4, atol=1e-3)
+    np.testing.assert_allclose(_fetch(valid(padded)), _fetch(valid(plain)), rtol=2e-4, atol=1e-3)
 
 
 def test_query_ball_fixes_distributed():
