@@ -504,6 +504,13 @@ def zsort_and_tree_multi_type(
         (partz_stacked, dataz_stacked), ptypez, out_sizes=size_of_type, num=get_num(partz_stacked)
     )
     partz, dataz = tuple(zip(*part_data_z)) # transpose
+    # The types were sorted together, but each one is returned in an array of its input length:
+    # after a distributed sort a rank may hold more particles of one type than fit into it.
+    num_of_type = [n + raise_if(n > size_of_type[t],
+        "The particles of type " + str(t) + " do not fit into their (padded) input array after "
+        "the domain decomposition (need: {need}, have: {have})",
+        need=n, have=size_of_type[t], fix="padding"
+    ) for t, n in enumerate(num_of_type)]
     if hasattr(partz_stacked, "num"):
         partz = tuple(replace(partz[t], num=num_of_type[t]) for t in range(num_types))
 
