@@ -160,7 +160,8 @@ def raise_if(pred, msg, *fmt_args, fix: str | None = None, max_trace_depth=8, **
     failure (e.g. ``ispl = ispl + raise_if(...)``) guarantees that they are not launched.
 
     Args:
-        pred: scalar boolean. A Python/NumPy False creates no check.
+        pred: boolean, the check fails if any element is true (the values shown in the message
+            are their first elements). A Python/NumPy False creates no check.
         msg: message with ``{name}`` (or ``{}``) placeholders for fmt_args / fmt_kwargs
         fix: name of the config field that controls the allocation (e.g. ``"alloc_fac_ilist"``),
             or ``"padding"``. Requires ``need`` and ``have`` in fmt_kwargs.
@@ -175,7 +176,7 @@ def raise_if(pred, msg, *fmt_args, fix: str | None = None, max_trace_depth=8, **
     callsite, trace_lines = _capture_trace(max_trace_depth)
     names = [str(i) for i in range(len(fmt_args))] + list(fmt_kwargs)
     values = [_scalar(v) for v in (*fmt_args, *fmt_kwargs.values())]
-    pred = _scalar(pred).astype(jnp.bool_)
+    pred = jnp.any(jnp.asarray(pred))
 
     ratio_offset = None
     if fix is not None:
@@ -213,7 +214,9 @@ def raise_if(pred, msg, *fmt_args, fix: str | None = None, max_trace_depth=8, **
     # Python-traceback-like layout: call chain first, the message (filled in by the handler) last
     template = ("Check failed (trace-time call chain, most recent call last):\n"
                 + "\n".join(trace_lines) + _message_header + _encode_template(msg, names))
-    token = jax.ffi.ffi_call("RuntimeCheck", jax.ShapeDtypeStruct((), jnp.int32))(
+    # Under vmap, every batch element is checked separately
+    token = jax.ffi.ffi_call("RuntimeCheck", jax.ShapeDtypeStruct((), jnp.int32),
+                             vmap_method="sequential")(
         packed, check_id=np.int64(_check_ids[key]), msg=template,
         types=np.array([_ffi_dtype_codes[d] for d in dtypes], np.int64),
     )
@@ -321,12 +324,14 @@ def run_with_fixes(f: Callable[[_Config], Any], cfg: _Config, max_tries: int = 1
                    margin: float = 0.1, verbose: bool = True) -> tuple[Any, _Config]:
     """Call f(cfg), increasing allocations with :func:`apply_fix` until it succeeds.
 
-    Returns (result, cfg) with the config that worked. Errors that are not fixable are raised.
+    Returns (result, cfg) with the config that worked. Errors that are not failed checks (or
+    cannot be fixed in cfg) are raised.
     """
     for _ in range(max_tries - 1):
         try:
             return jax.block_until_ready(f(cfg)), cfg
-        except jax.errors.JaxRuntimeError as e:
+        except (jax.errors.JaxRuntimeError, ValueError) as e:
+            # On CPU, calling an already compiled function again raises a ValueError instead
             new = apply_fix(cfg, e, margin=margin, verbose=verbose)
             if new == cfg:
                 raise RuntimeError("apply_fix did not change the config") from e

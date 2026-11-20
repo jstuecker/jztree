@@ -120,6 +120,21 @@ def test_padding_fix():
     new = apply_fix(KNNConfig(extra_pad_fac=0.2), err.value, margin=0., verbose=False)
     assert new.extra_pad_fac == pytest.approx(1.2 * 1.5 - 1)
 
+def test_vector_predicate_and_vmap():
+    """Any true element fails the check, also per batch element under vmap."""
+    def check(p, n):
+        return jnp.zeros(3, jnp.int32) + raise_if(p, "vector check (n: {n})", n=n)
+
+    with pytest.raises(RuntimeError, match=r"vector check \(n: 7\)"):
+        jax.jit(check)(jnp.array([False, True, False]), jnp.int32(7)).block_until_ready()
+
+    batched = jax.jit(jax.vmap(lambda p, n: check(p, n)))
+    ns = jnp.arange(3, dtype=jnp.int32)
+    batched(jnp.zeros(3, bool), ns).block_until_ready()  # nothing fails
+    # (on CPU, calling the compiled function again raises a ValueError)
+    with pytest.raises((RuntimeError, ValueError), match=r"vector check \(n: 1\)"):
+        batched(jnp.array([False, True, False]), ns).block_until_ready()
+
 def test_run_with_fixes():
     calls = []
     def f(cfg):
@@ -127,6 +142,14 @@ def test_run_with_fixes():
         return toy_jit(jnp.int32(25), cfg)
     out, cfg = jz.run_with_fixes(f, ToyConfig(alloc_fac=0.5), verbose=False)
     assert int(out) == 25 and cfg.alloc_fac >= 2.5 and len(calls) == 2  # 10*alloc_fac >= 25
+
+    # The first attempt may run an already compiled function (on CPU, JAX then raises a ValueError)
+    cfg = ToyConfig(alloc_fac=1.5)
+    toy_jit(jnp.int32(5), cfg)
+    out, cfg = jz.run_with_fixes(lambda c: toy_jit(jnp.int32(25), c), cfg, verbose=False)
+    assert int(out) == 25
+    with pytest.raises(ValueError, match="unrelated"):  # other errors are not swallowed
+        jz.run_with_fixes(lambda c: (_ for _ in ()).throw(ValueError("unrelated")), cfg)
 
 def test_skip_checks_and_static_predicates():
     set_skip_checks(True)

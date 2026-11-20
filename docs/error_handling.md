@@ -86,7 +86,8 @@ print(rnn.shape, inn.shape, cfg.alloc_fac_ilist)
     jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
     (50000, 2000) (50000, 2000) 334.089786624
 
-Each attempt compiles the function again with the new configuration.
+Each attempt compiles the function again with the new configuration. Errors that are not
+failed checks are raised unchanged.
 
 ## Inspecting errors
 
