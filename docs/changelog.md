@@ -4,6 +4,10 @@
 
 ### Features and performance
 
+* Make `pcast_vma` and `pcast_like` safe for already-varying inputs by marking
+  only missing axes. Preserve any additional varying axes; fixes distributed
+  sorting on JAX 0.8.1 and shared helper calls used by jz-fmm.
+
 * Add `query_ball` with per-query radii, packed indices/offsets and inclusive
   boundary handling, configured by `QueryBallConfig`. Too little neighbour-list
   capacity (`alloc_fac_neighbours`) raises a fixable error. Add

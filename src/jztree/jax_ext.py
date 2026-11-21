@@ -162,10 +162,14 @@ def get_rank_info(axis_name = None) -> Tuple[int, int, str]:
     return rank, ndev, axis_name
 
 def pcast_vma(x, vma):
+    """Add missing varying axes, preserving axes on which x already varies."""
+    missing = tuple(axis for axis in vma if axis not in get_vma(x))
+    if not missing:
+        return x
     if hasattr(jax.lax, "pcast"):
-        return jax.lax.pcast(x, tuple(vma), to="varying")
+        return jax.lax.pcast(x, missing, to="varying")
     else:
-        return jax.lax.pvary(x, tuple(vma))
+        return jax.lax.pvary(x, missing)
 
 def get_vma(x):
     xtype = jax.typeof(x)
@@ -178,10 +182,8 @@ def get_vma(x):
     return xtype.manual_axis_type.varying
 
 def pcast_like(x, like):
-    if hasattr(jax.lax, "pcast"):
-        return jax.lax.pcast(x, tuple(get_vma(like)), to="varying")
-    else:
-        return jax.lax.pvary(x, tuple(get_vma(like)))
+    """Ensure x varies over like's varying axes without removing existing ones."""
+    return pcast_vma(x, get_vma(like))
 
 # ------------------------------------------------------------------------------------------------ #
 #                                       Expanding Shard Map                                        #
