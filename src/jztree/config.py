@@ -11,11 +11,11 @@ class LoggingConfig():
 class RegularizationConfig():
     """Config controlling regularization of the tree.
 
-    Regularization splits tree nodes above a dynamically determined size. It is off by default
-    (``TreeConfig.regularization = None``): with bounding boxes, very large nodes no longer slow
-    down searches. It can still speed up strongly centrally concentrated distributions, e.g. a
-    Gaussian point distribution, by about 30-60%, while it costs 2-6% for grid, uniform and
-    cosmological particles. Switch it on with ``cfg.tree.regularization = RegularizationConfig()``.
+    Regularization splits tree nodes above a dynamically determined size. It is on by default
+    for kNN and off for FoF. With bounding boxes, kNN is fast for most distributions without it
+    (regularization costs 2-8% for grid, uniform and cosmological particles), but it still helps
+    strongly centrally concentrated distributions such as a Gaussian, where it reduces the run
+    time by 14-62%. Switch it off with ``cfg.tree.regularization = None``.
     """
     regularize_percentile: float = 90.
     max_volume_fac: float = 20.

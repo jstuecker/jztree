@@ -109,13 +109,15 @@ accumulation.
 
 ![Cosmological FoF performance](./_static/fof-bbox.png)
 
-Regularization with and without bounding boxes: the same kNN benchmark (k=16, five
-distributions, one A100, N from 8.5e4 to 1e8) for four variants. The old tree (Morton nodes,
-dashed) without regularization is up to an order of magnitude slower for a Gaussian, which
-regularization or bounding boxes each remove. The lower panels show the difference to the new
-default, bounding boxes without regularization. Regularization on top of bounding boxes does
-not help for grid, uniform or cosmological particles, but still reduces the Gaussian run time.
-"Old" is the complete pre-1.2.0 tree, not a bounding-box-only ablation.
+Effect of the new bounding boxes and of regularization: the same kNN benchmark (k=16, five
+distributions, one A100, N from 8.5e4 to 1e8) for four variants. The old tree with Morton nodes
+(dashed) without and with regularization (the old default), and the new tree with bounding boxes
+(solid) without and with regularization (the default). The lower panels show the difference to
+the default. Adding bounding boxes speeds up all distributions, and it removes the
+order-of-magnitude slowdown that a Gaussian shows with Morton nodes and no regularization.
+Regularization stays on by default in kNN: on top of bounding boxes it makes little difference for
+grid, uniform and cosmological particles (it costs 2-8%), but it still reduces the run time for
+a Gaussian by 14-62%. "Old" is the complete pre-1.2.0 tree, not a bounding-box-only ablation.
 
 ![kNN regularization check](./_static/knn-regularization-check.png)
 

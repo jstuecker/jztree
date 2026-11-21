@@ -26,13 +26,12 @@ ones; see the :doc:`changelog <changelog>` for all details.
 
 * **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells, which
   is faster in most cases and less prone to edge cases. If you build custom tree walks on
-  **jz-tree**, we recommend using the node bounding boxes as well.
+  **jz-tree**, we recommend using the node bounding boxes as well. Tree regularization stays
+  on by default for kNN, where it still helps strongly concentrated distributions.
 * **Error handling:** runtime and allocation errors now raise Python exceptions that you can
   catch, on single and multiple GPUs (all ranks raise the same error). Too small allocations
   can be fixed automatically with ``jz.apply_fix`` and ``jz.run_with_fixes``; see
   :doc:`error_handling`.
-* **Changed defaults:** tree regularization is now off by default for kNN as well (it already
-  was for FoF); switch it back on with ``cfg.tree.regularization = RegularizationConfig()``.
 * **Interface changes:** shard-map arguments are keyword-only, and configs distinguish static
   compilation choices from runtime values; use the supplied ``.jit`` / ``.smap`` helpers
   instead of relying on hashing whole configs. kNN can return only the requested outputs.
