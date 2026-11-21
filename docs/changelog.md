@@ -4,6 +4,21 @@
 
 ### Features and performance
 
+* Add `jztree.kde.kde` for weighted 3D KDEs at self or separate query points,
+  with source/query-owned scalar, array or kNN support radii and normalized
+  polynomial/spline/Gaussian kernels. Includes position, weight and radius VJPs
+  without full neighbour-list outputs. Add differentiable kth-only `drmax` output.
+* Support 2D KDE kernels and gradients. KDE excludes self contributions by default
+  (`exclude_self=True`, requiring `query=None`), without changing bandwidth selection
+  or excluding distinct coincident particles. Explicit query points require
+  `exclude_self=False`. Rebuild the CUDA backend for the updated reduction bindings.
+* Reuse one combined tree and sorting/ownership maps for source-owned kNN KDE
+  evaluated at separate output points. Bandwidths stay in tree order between walks.
+* Preserve both domain endpoints on coarse tree planes even when a plane can
+  hold every particle in one node; fixes empty searches for small combined trees.
+* Share search allocation settings between `KNNConfig` and `QueryBallConfig`;
+  packed-output capacity is optional for kNN and ignored by reductions.
+
 * Apply varying-axis conversions per pytree leaf, preserving tuples and nested
   containers with mixed varying states. Fixes the distributed FoF tuple call to
   `pcast_like`; accept a single axis name as well as an iterable of names.

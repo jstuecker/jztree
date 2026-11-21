@@ -22,9 +22,11 @@ struct PolynomialKDE {
         kernel = static_cast<int>(params[0]);
         h = radius * params[1];
         valid = h > 0 && isfinite(h);
-        // 1 / (4*pi * integral_0^1 q^2 f(q) dq).
-        T c = kernel == 0 ? T(.75) : kernel == 1 ? T(3) : kernel == 2 ? T(7.5) : T(8);
-        norm = c / (T(3.14159265358979323846) * h*h*h);
+        // Normalize the radial shape over the unit disk or sphere.
+        T c = dim == 2
+            ? (kernel == 0 ? T(1) : kernel == 1 ? T(3) : kernel == 2 ? T(6) : T(40)/T(7))
+            : (kernel == 0 ? T(.75) : kernel == 1 ? T(3) : kernel == 2 ? T(7.5) : T(8));
+        norm = c / (T(3.14159265358979323846) * h*h * (dim == 2 ? T(1) : h));
         #pragma unroll
         for (int d=0; d<noutputs; ++d) sums[d] = 0;
     }
@@ -78,8 +80,10 @@ struct PolynomialKDEVJP {
         valid = h > 0 && isfinite(h);
         kernel = static_cast<int>(params[0]);
         scatter = static_cast<int>(params[2]) != 0;
-        T c = kernel == 0 ? T(.75) : kernel == 1 ? T(3) : kernel == 2 ? T(7.5) : T(8);
-        norm = c / (T(3.14159265358979323846) * h*h*h);
+        T c = dim == 2
+            ? (kernel == 0 ? T(1) : kernel == 1 ? T(3) : kernel == 2 ? T(6) : T(40)/T(7))
+            : (kernel == 0 ? T(.75) : kernel == 1 ? T(3) : kernel == 2 ? T(7.5) : T(8));
+        norm = c / (T(3.14159265358979323846) * h*h * (dim == 2 ? T(1) : h));
         radius_grad = 0;
     }
 
@@ -106,7 +110,7 @@ struct PolynomialKDEVJP {
             }
             weight_grad += cot*value;
         }
-        radius_grad += weight_grad * norm/h * (-T(3)*shape-q*deriv) * fraction;
+        radius_grad += weight_grad * norm/h * (-T(dim)*shape-q*deriv) * fraction;
         T scale = r > 0 ? weight_grad*norm*deriv/(h*r) : T(0);
         for (int d=0; d<dim; ++d) grad[d] = scale*dx[d];
         return grad;
@@ -131,7 +135,7 @@ struct GaussianKDE {
         radius = rmax;
         valid = radius > 0 && isfinite(radius);
         inv_sigma2 = (params[0]/radius)*(params[0]/radius);
-        norm = params[1]/(radius*radius*radius);
+        norm = dim == 2 ? params[3]/(radius*radius) : params[1]/(radius*radius*radius);
         scatter = static_cast<int>(params[2]) != 0;
         sum = 0;
     }
@@ -182,7 +186,7 @@ struct GaussianKDEVJP : GaussianKDE<dim,T,weighted> {
             else atomicAdd(grad_fields + source_index, weighted_cot);
             weighted_cot *= this->scatter ? this->query[0] : this->fields[source_index];
         }
-        radius_grad += weighted_cot * (r2*this->inv_sigma2-T(3)) / this->radius;
+        radius_grad += weighted_cot * (r2*this->inv_sigma2-T(dim)) / this->radius;
         for (int d=0; d<dim; ++d) grad[d] = -weighted_cot*this->inv_sigma2*dx[d];
         return grad;
     }

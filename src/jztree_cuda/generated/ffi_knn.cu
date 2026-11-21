@@ -288,6 +288,8 @@ using NeighbourReduceDispatchFn = std::string (*)(
     const void *fields,
     const void *query_fields,
     const void *params,
+    const void *source_identity,
+    const void *query_identity,
     void *output,
     float boxsize,
     size_t size_leaves_query,
@@ -296,7 +298,8 @@ using NeighbourReduceDispatchFn = std::string (*)(
     size_t output_width,
     bool output_to_source,
     bool sorted_ilist,
-    size_t size_distances
+    size_t size_distances,
+    size_t size_identity
 );
 template <typename Reduction, int dim, typename tvec>
 static std::string NeighbourReduceDispatchWrapper(
@@ -313,6 +316,8 @@ static std::string NeighbourReduceDispatchWrapper(
     const void *fields,
     const void *query_fields,
     const void *params,
+    const void *source_identity,
+    const void *query_identity,
     void *output,
     float boxsize,
     size_t size_leaves_query,
@@ -321,7 +326,8 @@ static std::string NeighbourReduceDispatchWrapper(
     size_t output_width,
     bool output_to_source,
     bool sorted_ilist,
-    size_t size_distances
+    size_t size_distances,
+    size_t size_identity
 ) {
     return NeighbourReduce<Reduction, dim, tvec>(
         stream,
@@ -337,6 +343,8 @@ static std::string NeighbourReduceDispatchWrapper(
         reinterpret_cast<const tvec *>(fields),
         reinterpret_cast<const tvec *>(query_fields),
         reinterpret_cast<const tvec *>(params),
+        reinterpret_cast<const Vec<2,int> *>(source_identity),
+        reinterpret_cast<const Vec<2,int> *>(query_identity),
         reinterpret_cast<tvec *>(output),
         boxsize,
         size_leaves_query,
@@ -345,7 +353,8 @@ static std::string NeighbourReduceDispatchWrapper(
         output_width,
         output_to_source,
         sorted_ilist,
-        size_distances
+        size_distances,
+        size_identity
     );
 }
 
@@ -363,6 +372,8 @@ ffi::Error NeighbourReduceFFIHost(
     ffi::AnyBuffer fields,
     ffi::AnyBuffer query_fields,
     ffi::AnyBuffer params,
+    ffi::AnyBuffer source_identity,
+    ffi::AnyBuffer query_identity,
     ffi::Result<ffi::AnyBuffer> output,
     float boxsize,
     bool output_to_source,
@@ -374,6 +385,7 @@ ffi::Error NeighbourReduceFFIHost(
     size_t query_width = query_fields.dimensions()[1];
     size_t output_width = output->dimensions()[1];
     size_t size_distances = ilist_r2.element_count();
+    size_t size_identity = source_identity.element_count();
 
     int dim = xT.dimensions()[1];
     DT tvec = xT.element_type();
@@ -384,38 +396,74 @@ ffi::Error NeighbourReduceFFIHost(
     using TFunc = NeighbourReduceDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
+        {{0, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 0>, 2, float>},
+        {{0, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 0>, 2, double>},
         {{0, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 0>, 3, float>},
         {{0, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 0>, 3, double>},
+        {{1, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 1>, 2, float>},
+        {{1, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 1>, 2, double>},
         {{1, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 1>, 3, float>},
         {{1, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 1>, 3, double>},
+        {{2, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 2>, 2, float>},
+        {{2, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 2>, 2, double>},
         {{2, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 2>, 3, float>},
         {{2, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 2>, 3, double>},
+        {{3, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 3>, 2, float>},
+        {{3, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 3>, 2, double>},
         {{3, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 3>, 3, float>},
         {{3, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 3>, 3, double>},
+        {{4, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 4>, 2, float>},
+        {{4, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 4>, 2, double>},
         {{4, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 4>, 3, float>},
         {{4, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 4>, 3, double>},
+        {{5, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 5>, 2, float>},
+        {{5, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 5>, 2, double>},
         {{5, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 5>, 3, float>},
         {{5, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 5>, 3, double>},
+        {{6, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 8>, 2, float>},
+        {{6, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 8>, 2, double>},
         {{6, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 8>, 3, float>},
         {{6, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 8>, 3, double>},
+        {{7, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, false>, 2, float>},
+        {{7, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, false>, 2, double>},
         {{7, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, false>, 3, float>},
         {{7, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, false>, 3, double>},
+        {{8, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, true>, 2, float>},
+        {{8, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, true>, 2, double>},
         {{8, 3, DT::F32},
             &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, true>, 3, float>},
         {{8, 3, DT::F64},
@@ -429,22 +477,40 @@ ffi::Error NeighbourReduceFFIHost(
         return ffi::Error::Internal(
             "\nUnsupported template parameter combination for (Reduction, dim, tvec)"
             " in NeighbourReduceFFIHost -- Only supporting:\n"
+            "(PolynomialKDE<2, float, 0>, 2, float), "
+            "(PolynomialKDE<2, double, 0>, 2, double), "
             "(PolynomialKDE<3, float, 0>, 3, float), "
             "(PolynomialKDE<3, double, 0>, 3, double), "
+            "(PolynomialKDE<2, float, 1>, 2, float), "
+            "(PolynomialKDE<2, double, 1>, 2, double), "
             "(PolynomialKDE<3, float, 1>, 3, float), "
             "(PolynomialKDE<3, double, 1>, 3, double), "
+            "(PolynomialKDE<2, float, 2>, 2, float), "
+            "(PolynomialKDE<2, double, 2>, 2, double), "
             "(PolynomialKDE<3, float, 2>, 3, float), "
             "(PolynomialKDE<3, double, 2>, 3, double), "
+            "(PolynomialKDE<2, float, 3>, 2, float), "
+            "(PolynomialKDE<2, double, 3>, 2, double), "
             "(PolynomialKDE<3, float, 3>, 3, float), "
             "(PolynomialKDE<3, double, 3>, 3, double), "
+            "(PolynomialKDE<2, float, 4>, 2, float), "
+            "(PolynomialKDE<2, double, 4>, 2, double), "
             "(PolynomialKDE<3, float, 4>, 3, float), "
             "(PolynomialKDE<3, double, 4>, 3, double), "
+            "(PolynomialKDE<2, float, 5>, 2, float), "
+            "(PolynomialKDE<2, double, 5>, 2, double), "
             "(PolynomialKDE<3, float, 5>, 3, float), "
             "(PolynomialKDE<3, double, 5>, 3, double), "
+            "(PolynomialKDE<2, float, 8>, 2, float), "
+            "(PolynomialKDE<2, double, 8>, 2, double), "
             "(PolynomialKDE<3, float, 8>, 3, float), "
             "(PolynomialKDE<3, double, 8>, 3, double), "
+            "(GaussianKDE<2, float, false>, 2, float), "
+            "(GaussianKDE<2, double, false>, 2, double), "
             "(GaussianKDE<3, float, false>, 3, float), "
             "(GaussianKDE<3, double, false>, 3, double), "
+            "(GaussianKDE<2, float, true>, 2, float), "
+            "(GaussianKDE<2, double, true>, 2, double), "
             "(GaussianKDE<3, float, true>, 3, float), "
             "(GaussianKDE<3, double, true>, 3, double)"
         );
@@ -466,6 +532,8 @@ ffi::Error NeighbourReduceFFIHost(
         fields.untyped_data(),
         query_fields.untyped_data(),
         params.untyped_data(),
+        source_identity.untyped_data(),
+        query_identity.untyped_data(),
         output->untyped_data(),
         boxsize,
         size_leaves_query,
@@ -474,7 +542,8 @@ ffi::Error NeighbourReduceFFIHost(
         output_width,
         output_to_source,
         sorted_ilist,
-        size_distances
+        size_distances,
+        size_identity
     );
 
     // Check if the function returned an error string
@@ -507,6 +576,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Arg<ffi::AnyBuffer>() /* fields */
         .Arg<ffi::AnyBuffer>() /* query_fields */
         .Arg<ffi::AnyBuffer>() /* params */
+        .Arg<ffi::AnyBuffer>() /* source_identity */
+        .Arg<ffi::AnyBuffer>() /* query_identity */
         .Ret<ffi::AnyBuffer>() /* output */
         .Attr<float>("boxsize")
         .Attr<bool>("output_to_source")
@@ -534,6 +605,8 @@ using NeighbourReduceVJPDispatchFn = std::string (*)(
     const void *fields,
     const void *query_fields,
     const void *params,
+    const void *source_identity,
+    const void *query_identity,
     const void *cotangent,
     void *grad_source_pos,
     void *grad_query_pos,
@@ -550,7 +623,8 @@ using NeighbourReduceVJPDispatchFn = std::string (*)(
     size_t output_width,
     bool output_to_source,
     bool sorted_ilist,
-    size_t size_distances
+    size_t size_distances,
+    size_t size_identity
 );
 template <typename Reduction, int dim, typename tvec>
 static std::string NeighbourReduceVJPDispatchWrapper(
@@ -567,6 +641,8 @@ static std::string NeighbourReduceVJPDispatchWrapper(
     const void *fields,
     const void *query_fields,
     const void *params,
+    const void *source_identity,
+    const void *query_identity,
     const void *cotangent,
     void *grad_source_pos,
     void *grad_query_pos,
@@ -583,7 +659,8 @@ static std::string NeighbourReduceVJPDispatchWrapper(
     size_t output_width,
     bool output_to_source,
     bool sorted_ilist,
-    size_t size_distances
+    size_t size_distances,
+    size_t size_identity
 ) {
     return NeighbourReduceVJP<Reduction, dim, tvec>(
         stream,
@@ -599,6 +676,8 @@ static std::string NeighbourReduceVJPDispatchWrapper(
         reinterpret_cast<const tvec *>(fields),
         reinterpret_cast<const tvec *>(query_fields),
         reinterpret_cast<const tvec *>(params),
+        reinterpret_cast<const Vec<2,int> *>(source_identity),
+        reinterpret_cast<const Vec<2,int> *>(query_identity),
         reinterpret_cast<const tvec *>(cotangent),
         reinterpret_cast<Vec<dim,tvec> *>(grad_source_pos),
         reinterpret_cast<Vec<dim,tvec> *>(grad_query_pos),
@@ -615,7 +694,8 @@ static std::string NeighbourReduceVJPDispatchWrapper(
         output_width,
         output_to_source,
         sorted_ilist,
-        size_distances
+        size_distances,
+        size_identity
     );
 }
 
@@ -633,6 +713,8 @@ ffi::Error NeighbourReduceVJPFFIHost(
     ffi::AnyBuffer fields,
     ffi::AnyBuffer query_fields,
     ffi::AnyBuffer params,
+    ffi::AnyBuffer source_identity,
+    ffi::AnyBuffer query_identity,
     ffi::AnyBuffer cotangent,
     ffi::Result<ffi::AnyBuffer> grad_source_pos,
     ffi::Result<ffi::AnyBuffer> grad_query_pos,
@@ -652,6 +734,7 @@ ffi::Error NeighbourReduceVJPFFIHost(
     size_t query_width = query_fields.dimensions()[1];
     size_t output_width = cotangent.dimensions()[1];
     size_t size_distances = ilist_r2.element_count();
+    size_t size_identity = source_identity.element_count();
 
     int dim = xT.dimensions()[1];
     DT tvec = xT.element_type();
@@ -662,38 +745,74 @@ ffi::Error NeighbourReduceVJPFFIHost(
     using TFunc = NeighbourReduceVJPDispatchFn;
 
     static const std::map<TTuple, TFunc> instance_map = {
+        {{0, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 0>, 2, float>},
+        {{0, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 0>, 2, double>},
         {{0, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 0>, 3, float>},
         {{0, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 0>, 3, double>},
+        {{1, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 1>, 2, float>},
+        {{1, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 1>, 2, double>},
         {{1, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 1>, 3, float>},
         {{1, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 1>, 3, double>},
+        {{2, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 2>, 2, float>},
+        {{2, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 2>, 2, double>},
         {{2, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 2>, 3, float>},
         {{2, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 2>, 3, double>},
+        {{3, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 3>, 2, float>},
+        {{3, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 3>, 2, double>},
         {{3, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 3>, 3, float>},
         {{3, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 3>, 3, double>},
+        {{4, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 4>, 2, float>},
+        {{4, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 4>, 2, double>},
         {{4, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 4>, 3, float>},
         {{4, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 4>, 3, double>},
+        {{5, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 5>, 2, float>},
+        {{5, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 5>, 2, double>},
         {{5, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 5>, 3, float>},
         {{5, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 5>, 3, double>},
+        {{6, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 8>, 2, float>},
+        {{6, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 8>, 2, double>},
         {{6, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 8>, 3, float>},
         {{6, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 8>, 3, double>},
+        {{7, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, false>, 2, float>},
+        {{7, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, false>, 2, double>},
         {{7, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, false>, 3, float>},
         {{7, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, false>, 3, double>},
+        {{8, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, true>, 2, float>},
+        {{8, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, true>, 2, double>},
         {{8, 3, DT::F32},
             &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, true>, 3, float>},
         {{8, 3, DT::F64},
@@ -707,22 +826,40 @@ ffi::Error NeighbourReduceVJPFFIHost(
         return ffi::Error::Internal(
             "\nUnsupported template parameter combination for (Reduction, dim, tvec)"
             " in NeighbourReduceVJPFFIHost -- Only supporting:\n"
+            "(PolynomialKDEVJP<2, float, 0>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 0>, 2, double), "
             "(PolynomialKDEVJP<3, float, 0>, 3, float), "
             "(PolynomialKDEVJP<3, double, 0>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 1>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 1>, 2, double), "
             "(PolynomialKDEVJP<3, float, 1>, 3, float), "
             "(PolynomialKDEVJP<3, double, 1>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 2>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 2>, 2, double), "
             "(PolynomialKDEVJP<3, float, 2>, 3, float), "
             "(PolynomialKDEVJP<3, double, 2>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 3>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 3>, 2, double), "
             "(PolynomialKDEVJP<3, float, 3>, 3, float), "
             "(PolynomialKDEVJP<3, double, 3>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 4>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 4>, 2, double), "
             "(PolynomialKDEVJP<3, float, 4>, 3, float), "
             "(PolynomialKDEVJP<3, double, 4>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 5>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 5>, 2, double), "
             "(PolynomialKDEVJP<3, float, 5>, 3, float), "
             "(PolynomialKDEVJP<3, double, 5>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 8>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 8>, 2, double), "
             "(PolynomialKDEVJP<3, float, 8>, 3, float), "
             "(PolynomialKDEVJP<3, double, 8>, 3, double), "
+            "(GaussianKDEVJP<2, float, false>, 2, float), "
+            "(GaussianKDEVJP<2, double, false>, 2, double), "
             "(GaussianKDEVJP<3, float, false>, 3, float), "
             "(GaussianKDEVJP<3, double, false>, 3, double), "
+            "(GaussianKDEVJP<2, float, true>, 2, float), "
+            "(GaussianKDEVJP<2, double, true>, 2, double), "
             "(GaussianKDEVJP<3, float, true>, 3, float), "
             "(GaussianKDEVJP<3, double, true>, 3, double)"
         );
@@ -744,6 +881,8 @@ ffi::Error NeighbourReduceVJPFFIHost(
         fields.untyped_data(),
         query_fields.untyped_data(),
         params.untyped_data(),
+        source_identity.untyped_data(),
+        query_identity.untyped_data(),
         cotangent.untyped_data(),
         grad_source_pos->untyped_data(),
         grad_query_pos->untyped_data(),
@@ -760,7 +899,8 @@ ffi::Error NeighbourReduceVJPFFIHost(
         output_width,
         output_to_source,
         sorted_ilist,
-        size_distances
+        size_distances,
+        size_identity
     );
 
     // Check if the function returned an error string
@@ -793,6 +933,8 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
         .Arg<ffi::AnyBuffer>() /* fields */
         .Arg<ffi::AnyBuffer>() /* query_fields */
         .Arg<ffi::AnyBuffer>() /* params */
+        .Arg<ffi::AnyBuffer>() /* source_identity */
+        .Arg<ffi::AnyBuffer>() /* query_identity */
         .Arg<ffi::AnyBuffer>() /* cotangent */
         .Ret<ffi::AnyBuffer>() /* grad_source_pos */
         .Ret<ffi::AnyBuffer>() /* grad_query_pos */

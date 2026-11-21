@@ -249,3 +249,67 @@ def test_query_ball_fixes_distributed():
     assert fixed.alloc_fac_neighbours > small.alloc_fac_neighbours
     for a, b in zip(_ball_lists(result, part), _ball_lists(expected, ref_part)):
         np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('owner,inferred,separate,dim', [
+    ('source', True, False, 3),
+    ('query', True, True, 3),
+    ('source', True, True, 3),
+    ('query', False, True, 2),
+], ids=['self-knn-scatter', 'query-knn-gather', 'source-knn-two-walks', 'query-radius-gather'])
+def test_distr_kde(owner, inferred, separate, dim):
+    """Four traversal paths: distributed values and VJPs match a single-device evaluation."""
+    from dataclasses import replace
+    from jztree.kde import kde, KNNBandwidth
+    from jztree.jax_ext import shard_map_constructor
+    from jztree.comm import get_rank_info, in_shard_map_context
+
+    npad = 1024 * jax.device_count()
+    part = ics.uniform_particles.smap(mesh, jit=True)(512, npad=npad)
+    query = ics.uniform_particles.smap(mesh, jit=True)(137, npad=npad, seed=125)
+    part, query = replace(part, pos=part.pos[..., :dim]), replace(query, pos=query.pos[..., :dim])
+    if not separate:
+        # Different input ranks contain distinct particles at the same position.
+        part = replace(part, pos=part.pos.at[:, 0, :].set(.5))
+    cfg = _full_exchange(KNNConfig())
+    cfg.tree.max_leaf_size = 16
+    # Keep several topnodes per rank even with this small particle sample.
+    cfg.tree.coarse_fac = 2.
+    cfg.tree.stop_coarsen = 8 * jax.device_count()
+    cfg.tree.alloc_fac_nodes = 8.
+    weights = .5 + part.pos[..., 0]
+    receiver = query if separate else part
+    radii = .25 + .05 * receiver.pos[..., 0]
+
+    def loss(x, y, w, h, nx, ny):
+        p, q = replace(part, pos=x, num=nx), replace(query, pos=y, num=ny)
+        out = kde(p, KNNBandwidth(k=17) if inferred else h, weights=w,
+                  query=q if separate else None, bandwidth_at=owner,
+                  kernel='gaussian', boxsize=1., cfg=cfg, exclude_self=not separate)
+        valid = jnp.arange(len(out)) < (ny if separate else nx)
+        value = jnp.sum(jnp.where(valid, out, 0))
+        if in_shard_map_context():
+            value = jax.lax.psum(value, get_rank_info()[2])
+        return value, out
+
+    evaluate = jax.value_and_grad(loss, argnums=(0, 1, 2, 3), has_aux=True)
+    mapped = shard_map_constructor(evaluate, in_specs=(P(-1),)*6,
+        out_specs=((P(), P(-1)), (P(-1),)*4))(mesh, jit=True)
+    (value, output), gradients = mapped(part.pos, query.pos, weights, radii, part.num, query.num)
+    flatp, flatq = squeeze_particles(part), squeeze_particles(query)
+    flatr = flatq if separate else flatp
+    (ref_value, ref_output), ref_gradients = jax.jit(evaluate)(
+        flatp.pos, flatq.pos, .5+flatp.pos[:, 0], .25+.05*flatr.pos[:, 0], flatp.num, flatq.num)
+
+    def valid_values(array, particles):
+        return _fetch(squeeze_any(array, array.shape[1], particles.num, particles.num_total))
+
+    np.testing.assert_allclose(_fetch(value), _fetch(ref_value), rtol=5e-5)
+    np.testing.assert_allclose(valid_values(output, receiver), _fetch(ref_output), rtol=5e-5, atol=2e-3)
+    for actual, expected, particles in zip(gradients, ref_gradients, (part, query, part, receiver)):
+        np.testing.assert_allclose(valid_values(actual, particles), _fetch(expected), rtol=2e-3, atol=.05)
+        pad = jnp.arange(actual.shape[1])[None, :] >= particles.num[:, None]
+        if actual.ndim == 3:
+            pad = pad[..., None]
+        assert np.all(_fetch(jnp.where(pad, actual, 0)) == 0)

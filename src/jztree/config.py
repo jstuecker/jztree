@@ -99,30 +99,12 @@ class KNNConfig:
         regularization = RegularizationConfig()
     ))
 
+    # Only query_ball returns packed neighbour lists; kNN and reductions do not need this.
+    alloc_fac_neighbours: float | None = static_field(default=None)
+
 @config_dataclass(slots=True)
-class QueryBallConfig:
-    """Main nested config for radius queries (:func:`jztree.knn.query_ball` and
-    :func:`jztree.knn.query_ball_reduction`)"""
+class QueryBallConfig(KNNConfig):
+    """Radius-search allocation settings. Reductions ignore alloc_fac_neighbours."""
     alloc_fac_ilist: float = static_field(default=256.)
-    # Capacity of the packed neighbour lists of query_ball: neighbours per query point (on
-    # average). Too little capacity raises a fixable error (jz.apply_fix / jz.run_with_fixes).
-    alloc_fac_neighbours: float = static_field(default=64.)
-
-    # Multi-GPU only. Capacity of the buffers for the data of other ranks, as a multiple of the
-    # local node (alloc_fac_nodes) and particle array sizes. alloc_fac_nodes itself only has to
-    # fit the local geometry.
-    alloc_fac_comm_nodes: float = static_field(default=1.5)
-    alloc_fac_comm_particles: float = static_field(default=1.25)
-
-    # Multi-GPU only: pad the particle inputs internally by this fraction of their length per rank
-    # (None: no internal padding; the inputs must then be padded by the caller).
-    extra_pad_fac: float | None = static_field(default=None)
-
-    tree: TreeConfig = field(default_factory=lambda: TreeConfig(
-        max_leaf_size = 48,
-        coarse_fac = 8.,
-        alloc_fac_nodes = 1.1,
-        stop_coarsen = 2048,
-        mass_centered = False,
-        regularization = RegularizationConfig()
-    ))
+    alloc_fac_neighbours: float | None = static_field(default=64.)
+    sort_ilist: bool = static_field(default=False)

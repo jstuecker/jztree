@@ -176,7 +176,7 @@ def search_sorted_z(posz: jax.Array, posz_query: jax.Array, block_size: int = 64
     return the index of the leaf that the query point belongs to.
     """
     assert posz.dtype ==  posz_query.dtype
-    assert posz.shape[-1] == posz_query.shape[-1] == 3
+    assert posz.shape[-1] == posz_query.shape[-1]
 
     out_type = jax.ShapeDtypeStruct((posz_query.shape[0],), jnp.int32)
     inds = jax.ffi.ffi_call("SearchSortedZ", (out_type,))(
@@ -761,6 +761,11 @@ def _define_split_hierarchy(
             new_is_spl.append(new)
         
         is_spl_on_level = jnp.array(new_is_spl, dtype=jnp.bool)
+
+    # Every plane needs both domain endpoints, even if its size threshold exceeds all
+    # particles of either type. Otherwise a coarse plane can contain no splits at all.
+    boundary = jnp.arange(len(lvl), dtype=jnp.int32)
+    is_spl_on_level = is_spl_on_level | (boundary == 0) | (boundary == nleaves)
 
     # Calculate a prefix accross hierarchy levels to densly stack the nodes later
     offsets = jnp.cumsum(is_spl_on_level.flatten(), dtype=jnp.int32).reshape(is_spl_on_level.shape)

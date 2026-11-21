@@ -57,7 +57,7 @@ class NeighbourReduction:
 
 @config_dataclass(slots=True)
 class PolynomialKDE(NeighbourReduction):
-    """Normalized compact-support polynomial and spline kernels in 3D.
+    """Normalized compact-support polynomial and spline kernels in 2D and 3D.
 
     Kernel shapes for q=r/h<1: 1, 1-q, (1-q)^2, or the cubic spline.
     All are zero at and beyond q=1. h=smoothing_fraction*r_k.
@@ -97,7 +97,7 @@ class PolynomialKDE(NeighbourReduction):
 
 @config_dataclass(slots=True)
 class GaussianKDE(NeighbourReduction):
-    """Truncated, unit-integral 3D Gaussian density with optional scalar weights."""
+    """Truncated, unit-integral 2D/3D Gaussian density with optional scalar weights."""
     mode: Literal['gather', 'scatter'] = static_field(default='gather')
     cutoff_sigma: float = 3.
 
@@ -131,4 +131,5 @@ class GaussianKDE(NeighbourReduction):
                                    'cutoff_sigma must be finite and positive (got {value})', value=cutoff)
         enclosed = gammainc(jnp.asarray(1.5, dtype), cutoff**2 / 2)
         norm = cutoff**3 / ((2*jnp.pi)**1.5 * enclosed)
-        return jnp.asarray([cutoff, norm, self.output_mode == 'source_atomic'], dtype=dtype)
+        norm2 = cutoff**2 / (2*jnp.pi * -jnp.expm1(-cutoff**2 / 2))
+        return jnp.asarray([cutoff, norm, self.output_mode == 'source_atomic', norm2], dtype=dtype)
