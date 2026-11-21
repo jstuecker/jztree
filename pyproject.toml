@@ -42,6 +42,7 @@ dev = [
     # unit tests
     "pytest>=8.4.2",
     "scipy",
+    "scikit-learn",
     "matplotlib>=3.10.6",
     "pytest-jax-bench",
     # code generation: src/jztree_cuda/generated was produced with jstuecker/jax_ffi_gen main

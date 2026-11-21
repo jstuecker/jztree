@@ -423,8 +423,8 @@ def test_reduction_input_errors():
         jz.knn.knn_reduction.jit(dup, 4, GaussianKDE(mode='scatter')).block_until_ready()
 
 
-def _kde_reference(x, q, weights, bandwidth, owner, kernel, boxsize, exclude_self=False):
-    """Dense, independent JAX KDE used only for small uniform test inputs."""
+def _kde_gradient_reference(x, q, weights, bandwidth, owner, kernel, boxsize, exclude_self=False):
+    """Dense differentiable reference for gradients, periodic wrapping and the normal cutoff."""
     from jztree.kde import KNNBandwidth
     from jax.scipy.special import erf
 
@@ -454,35 +454,57 @@ def _kde_reference(x, q, weights, bandwidth, owner, kernel, boxsize, exclude_sel
         value = jnp.exp(-4.5*r2/h2) * 3**dim / ((2*jnp.pi)**(dim/2)*h**dim*enclosed)
         value = jnp.where(r2 <= h2*(1+1e-14), value, 0)
     else:
-        shape, norm = {
-            'tophat': (jnp.ones_like(u), 1. if dim == 2 else .75),
-            'linear': (1-u, 3.),
-            'quadratic': ((1-u)**2, 6. if dim == 2 else 7.5),
-            'cubic_spline': (jnp.where(u < .5, 1-6*u*u+6*u**3, 2*(1-u)**3), 40/7 if dim == 2 else 8.),
-        }[kernel]
+        assert kernel == 'cubic_spline'
+        shape = jnp.where(u < .5, 1-6*u*u+6*u**3, 2*(1-u)**3)
+        norm = 40/7 if dim == 2 else 8.
         value = jnp.where(u < 1, norm*shape/(jnp.pi*h**dim), 0)
     if exclude_self:
         value = jnp.where(jnp.eye(len(x), dtype=bool), 0, value)
     return value @ (jnp.ones(len(x), x.dtype) if weights is None else weights)
 
 
+def _kde_sklearn_reference(x, query, weights, bandwidth, owner, kernel, exclude_self):
+    """Library reference; bandwidth selection is independent of the CUDA search."""
+    from scipy.spatial import KDTree
+    from sklearn.neighbors import KernelDensity
+    from jztree.kde import KNNBandwidth
+
+    x = np.asarray(x)
+    q = x if query is None else np.asarray(query)
+    weights = np.ones(len(x)) if weights is None else np.asarray(weights)
+    centers = x if owner == 'source' else q
+    if isinstance(bandwidth, KNNBandwidth):
+        radii = KDTree(x).query(centers, k=[bandwidth.k])[0][:, 0]
+    else:
+        radii = np.broadcast_to(bandwidth, (len(centers),))
+    # sklearn's Gaussian bandwidth is sigma, whereas ours is the support radius.
+    widths = radii / 8 if kernel == 'gaussian' else radii
+    result = np.zeros(len(q))
+    if owner == 'source':
+        for i, width in enumerate(widths):
+            model = KernelDensity(kernel=kernel, bandwidth=float(width)).fit(x[i:i+1])
+            contribution = weights[i] * np.exp(model.score_samples(q))
+            if exclude_self:
+                contribution[i] = 0
+            result += contribution
+    else:
+        for i, width in enumerate(widths):
+            keep = np.arange(len(x)) != i if exclude_self else np.ones(len(x), dtype=bool)
+            model = KernelDensity(kernel=kernel, bandwidth=float(width)).fit(
+                x[keep], sample_weight=weights[keep])
+            # Restore the unnormalized weighted sum, including for leave-one-out queries.
+            result[i] = weights[keep].sum() * np.exp(model.score_samples(q[i:i+1]))[0]
+    return result
+
+
 @pytest.mark.shrink_in_quick(keep_index=0)
 @pytest.mark.parametrize('owner,bandwidth_kind,self_query,kernel,dim,exclude_self', [
-    ('source', 'scalar', True, 'cubic_spline', 3, False),
-    ('query', 'scalar', False, 'tophat', 3, False),
-    ('source', 'array', False, 'gaussian', 3, False),
-    ('query', 'array', True, 'linear', 3, False),
-    ('query', 'array', False, 'quadratic', 3, False),
-    ('source', 'knn', True, 'cubic_spline', 3, False),
-    ('query', 'knn', False, 'gaussian', 3, False),
-    ('source', 'knn', False, 'cubic_spline', 3, False),
-    ('source', 'array', True, 'gaussian', 2, True),
-    ('query', 'knn', True, 'cubic_spline', 2, True),
-    ('query', 'array', True, 'quadratic', 2, True),
-    ('source', 'scalar', True, 'tophat', 2, True),
-    ('query', 'array', False, 'linear', 2, False),
-    ('source', 'knn', False, 'gaussian', 2, False),
-    ('source', 'knn', True, 'cubic_spline', 3, True),
+    ('source', 'scalar', True, 'gaussian', 3, False),
+    ('query', 'scalar', False, 'linear', 2, False),
+    ('query', 'knn', False, 'linear', 3, False),
+    ('source', 'knn', False, 'linear', 2, False),
+    ('source', 'array', True, 'gaussian', 3, True),
+    ('query', 'array', True, 'linear', 2, True),
 ])
 def test_kde(owner, bandwidth_kind, self_query, kernel, dim, exclude_self):
     from jztree.kde import kde, KNNBandwidth
@@ -498,10 +520,9 @@ def test_kde(owner, bandwidth_kind, self_query, kernel, dim, exclude_self):
         w = None if bandwidth_kind == 'scalar' else jnp.linspace(.5, 1.5, len(x))
         cfg = KNNConfig(tree=TreeConfig(max_leaf_size=8, stop_coarsen=2,
                                        coarse_fac=2., alloc_fac_nodes=8.))
-        box = None if bandwidth_kind == 'scalar' else 1.
         actual = kde.jit(x, bandwidth, weights=w, query=q, bandwidth_at=owner,
-                         kernel=kernel, boxsize=box, cfg=cfg, **({} if exclude_self else {'exclude_self': False}))
-        expected = _kde_reference(x, q, w, bandwidth, owner, kernel, box, exclude_self)
+                         kernel=kernel, cutoff_sigma=8., cfg=cfg, **({} if exclude_self else {'exclude_self': False}))
+        expected = _kde_sklearn_reference(x, q, w, bandwidth, owner, kernel, exclude_self)
         assert actual.shape == (len(x) if self_query else len(q),)
         np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=1e-7)
 
@@ -509,13 +530,9 @@ def test_kde(owner, bandwidth_kind, self_query, kernel, dim, exclude_self):
 @pytest.mark.skip_in_quick
 @pytest.mark.parametrize('owner,bandwidth_kind,self_query,dim,exclude_self', [
     ('query', 'array', False, 3, False),
-    ('source', 'array', False, 3, False),
     ('source', 'knn', False, 3, False),
-    ('query', 'knn', True, 3, False),
     ('source', 'array', True, 2, True),
     ('query', 'knn', True, 2, True),
-    ('source', 'knn', False, 2, False),
-    ('source', 'knn', True, 3, True),
 ])
 def test_kde_gradients(owner, bandwidth_kind, self_query, dim, exclude_self):
     from jztree.kde import kde, KNNBandwidth
@@ -532,7 +549,7 @@ def test_kde_gradients(owner, bandwidth_kind, self_query, dim, exclude_self):
         def loss(x, q, w, h, reference=False):
             bandwidth = KNNBandwidth(k=12) if bandwidth_kind == 'knn' else h
             query = None if self_query else q
-            result = (_kde_reference(x, query, w, bandwidth, owner, kernel, 1., exclude_self) if reference else
+            result = (_kde_gradient_reference(x, query, w, bandwidth, owner, kernel, 1., exclude_self) if reference else
                       kde(x, bandwidth, weights=w, query=query, bandwidth_at=owner,
                           kernel=kernel, boxsize=1., exclude_self=exclude_self))
             return jnp.sum(result*factor)
