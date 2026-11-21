@@ -163,9 +163,10 @@ def test_zsort_infinities():
     assert jnp.all(xout[:-1] == xz[:-1])
     assert jnp.all(jnp.isnan(xz[-1]))  # have to split of nan comparison since nan != nan
 
-def test_search_sorted_z():
-    posz, idz = zsort.jit(get_pos(1387, xmin=0.1, xmax=0.4, seed=0))
-    posz2, idz2 = zsort.jit(get_pos(2222, xmin=0.1, xmax=0.4, seed=2))
+@pytest.mark.parametrize('dim', [2, 3])
+def test_search_sorted_z(dim):
+    posz, idz = zsort.jit(get_pos(1387, xmin=0.1, xmax=0.4, seed=0)[:, :dim])
+    posz2, idz2 = zsort.jit(get_pos(2222, xmin=0.1, xmax=0.4, seed=2)[:, :dim])
 
     iself = search_sorted_z.jit(posz, posz)
     assert jnp.all(iself == jnp.arange(len(posz), dtype=jnp.int32))

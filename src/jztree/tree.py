@@ -176,7 +176,7 @@ def search_sorted_z(posz: jax.Array, posz_query: jax.Array, block_size: int = 64
     return the index of the leaf that the query point belongs to.
     """
     assert posz.dtype ==  posz_query.dtype
-    assert posz.shape[-1] == posz_query.shape[-1] == 3
+    assert posz.shape[-1] == posz_query.shape[-1]
 
     out_type = jax.ShapeDtypeStruct((posz_query.shape[0],), jnp.int32)
     inds = jax.ffi.ffi_call("SearchSortedZ", (out_type,))(
