@@ -463,7 +463,9 @@ def knn(
             "reduce" (see :paramref:`reduce_func`) or the name of any attribute
             on the particle data structure. Alternatively, "rmax", "imax", or
             "rmax_imax" return only the kth neighbour radius and/or global index,
-            with shape (N,). These cannot be mixed with full neighbour results.
+            with shape (N,). "drmax" recomputes the kth distance with position
+            gradients, retaining only one index per query. These cannot be mixed
+            with full neighbour results.
             Unrequested radius/index output buffers are not allocated; candidate
             distances and indices are still tracked internally.
         reduce_func: Will be called with the neighbour list in z-order to get a summary
@@ -495,9 +497,9 @@ def knn(
     if not isinstance(result, str):
         raise NotImplementedError("result must be a string")
     res_keys = result.split("_")
-    kth_only = any(key in ("rmax", "imax") for key in res_keys)
-    if kth_only and any(key not in ("rmax", "imax") for key in res_keys):
-        raise ValueError("rmax/imax cannot be combined with full neighbour results")
+    kth_only = any(key in ("rmax", "drmax", "imax") for key in res_keys)
+    if kth_only and any(key not in ("rmax", "drmax", "imax") for key in res_keys):
+        raise ValueError("rmax/drmax/imax cannot be combined with full neighbour results")
     return_rad = any(key in ("rad", "rmax", "reduce") for key in res_keys)
     return_idx = any(key not in ("rad", "rmax") for key in res_keys)
 
@@ -523,13 +525,21 @@ def knn(
     for key in res_keys:
         if key in ("rad", "rmax"):
             res.append(rnnz)
-        elif key == "drad": # Same as rad, but differentiable
+        elif key in ("drad", "drmax"): # Recompute only the selected distances
             x, xq = get_pos(partz_req), get_pos(partz_q)
-            dx = xq[:, None] - x[innz]
+            dx = (xq if kth_only else xq[:, None]) - x[innz]
             if boxsize is not None and boxsize > 0:
                 dx = jnp.where(dx < -0.5 * boxsize, dx + boxsize, dx)
                 dx = jnp.where(dx >= 0.5 * boxsize, dx - boxsize, dx)
-            res.append(jnp.linalg.norm(dx, axis=-1))
+            if kth_only:
+                valid = (innz >= 0) & (jnp.arange(len(xq)) < get_num(partz_q, default_to_length=True))
+                dx = jnp.where(valid[:, None], dx, 0)
+                r2 = jnp.sum(dx*dx, axis=-1)
+                # The zero-distance derivative is undefined; choose zero for coincident points.
+                radius = jnp.where(r2 > 0, jnp.sqrt(jnp.where(r2 > 0, r2, 1)), 0)
+                res.append(jnp.where(valid, radius, jnp.inf))
+            else:
+                res.append(jnp.linalg.norm(dx, axis=-1))
         elif key == "rankidx":
             res.append(jax.tree.map(lambda x: x[innz], origin_req))
         elif key in ("globalidx", "imax"):
@@ -648,6 +658,9 @@ def query_ball(part: jax.Array | Pos, radius: jax.Array | float, boxsize: float 
         raise TypeError('Positions must have matching float32 or float64 dtype')
     if pos.shape[-1] != qpos.shape[-1]:
         raise ValueError('Source/query dimensions must match')
+    if cfg.alloc_fac_neighbours is None:
+        raise ValueError('query_ball needs cfg.alloc_fac_neighbours; use QueryBallConfig '
+                         'or specify the packed neighbour-list capacity explicitly')
     capacity = math.ceil(len(qpos)*cfg.alloc_fac_neighbours)
     in_smap = in_shard_map_context()
     if capacity >= 2**31 or get_num_total(part, default_to_length=not in_smap) >= 2**31:
@@ -750,11 +763,11 @@ def _reduce_neighbours(search, params, reduction_type, source_shape, query_shape
         else:
             bound_r2, bound_nequal = _knn_leaf2leaf(ilist, splT, xT, splQ=splQ, xQ=xQ, k=k, boxsize=boxsize,
                 return_rad=False, return_idx=False, sort_ilist=sort_ilist, return_boundary=True)
-        if scatter and k is not None:
+        if reduction_type.requires_positive_radius and k is not None:
             valid = jnp.arange(len(xQ)) < query_count
             bad = valid & (~jnp.isfinite(bound_r2) | (bound_r2 <= 0))
             bound_r2 = bound_r2 + raise_if(jnp.any(bad),
-                'Scatter needs k finite neighbours and a positive kth radius for every query '
+                'This reduction needs k finite neighbours and a positive kth radius for every query '
                 '({nbad} queries fail, e.g. squared kth radius {value} at query {index})',
                 nbad=jnp.sum(bad), value=bound_r2[jnp.argmax(bad)], index=jnp.argmax(bad))
         result = jax.ffi.ffi_call('NeighbourReduce', jax.ShapeDtypeStruct((nout, output_width), xT.dtype))(

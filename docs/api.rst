@@ -24,7 +24,8 @@ verification is performed. Missing metadata leaves class names unlinked.
 Autodiff support depends on the operation. ``zsort`` provides a reverse-mode
 rule that maps gradients back through the selected permutation; sorting decisions
 and neighbour/group membership are discrete. For kNN, use
-``result="drad"`` to recompute differentiable distances for the selected neighbours.
+``result="drad"`` to recompute differentiable distances for the selected neighbours,
+or ``result="drmax"`` for only the kth distance.
 The ordinary ``"rad"`` output comes from the CUDA search and is not the
 differentiable-distance path. Periodic distances use the minimum image; gradients
 are undefined at image boundaries and can be undefined at zero distance.
@@ -72,6 +73,41 @@ tree hierarchy and for defining interaction lists.
 .. automodule:: jztree.tree
    :members: build_tree_hierarchy, grouped_dense_interaction_list, simplify_interaction_list,
       zsort, search_sorted_z, zsort_and_tree, zsort_and_tree_multi_type
+   :member-order: bysource
+
+jztree.kde
+----------
+
+``jz.kde.kde`` estimates density at the sources or at separate query points.
+Mathematical choices are explicit arguments; ``cfg`` only controls execution::
+
+    from jztree.kde import KNNBandwidth
+
+    rho = jz.kde.kde.jit(pos, bandwidth=KNNBandwidth(k=64))
+    rho_query = jz.kde.kde.jit(pos, bandwidth=0.1, query=output_points,
+                              weights=mass, kernel="gaussian", cutoff_sigma=3.)
+    rho_query = jz.kde.kde.jit(pos, bandwidth=source_radii, query=output_points,
+                              bandwidth_at="source")
+
+``bandwidth_at="source"`` assigns a normalized kernel to each source, preserving
+its integrated weight. ``"query"`` assigns the radius to each output point;
+with spatially varying radii this need not preserve integrated weight. Bandwidth
+always means the support radius. Arrays match the owning population, and kNN
+bandwidths always measure distances to sources, counting self when applicable.
+Outputs have shape ``(Nquery,)`` in input order. Weights are scalar per source and
+default to one; divide them by their sum if a probability density is desired.
+
+Reverse-mode gradients include positions, weights and bandwidths. The inferred
+kth-distance gradient is included, with neighbour selection held fixed. Kernels
+are restricted to 3D and require positive finite radii. Kernel-parameter gradients
+are unsupported for now. No full neighbour lists are returned or stored.
+
+Both ``KNNConfig`` and ``QueryBallConfig`` can supply execution settings. Their
+``alloc_fac_neighbours`` field only applies to packed ``query_ball`` output:
+it defaults to ``None`` for kNN and to 64 for query-ball. Reductions ignore it.
+
+.. automodule:: jztree.kde
+   :members: kde, KNNBandwidth
    :member-order: bysource
 
 jztree.knn

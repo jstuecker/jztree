@@ -292,6 +292,7 @@ def test_knn_output_selection(k, dtype):
     np.testing.assert_array_equal(imax, idx[:, -1])
     np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="rmax", **kwargs), rmax)
     np.testing.assert_array_equal(jz.knn.knn.jit(pos, result="imax", **kwargs), imax)
+    np.testing.assert_allclose(jz.knn.knn.jit(pos, result="drmax", **kwargs), rmax, rtol=2e-6)
 
 
 @pytest.mark.parametrize("regularization", [None, RegularizationConfig()])
@@ -418,3 +419,101 @@ def test_reduction_input_errors():
     dup = jnp.concatenate([pos[:1]] * 5 + [pos])
     with pytest.raises(jax.errors.JaxRuntimeError, match='positive kth radius'):
         jz.knn.knn_reduction.jit(dup, 4, GaussianKDE(mode='scatter')).block_until_ready()
+
+
+def _kde_reference(x, q, weights, bandwidth, owner, kernel, boxsize):
+    """Dense, independent JAX KDE used only for small uniform test inputs."""
+    from jztree.kde import KNNBandwidth
+    from jax.scipy.special import erf
+
+    def distances(a, b):
+        dx = a[:, None, :] - b[None, :, :]
+        if boxsize is not None:
+            dx = dx - boxsize*jnp.floor(dx/boxsize + .5)
+        return jnp.sum(dx*dx, axis=-1)
+
+    q = x if q is None else q
+    r2 = distances(q, x)
+    if isinstance(bandwidth, KNNBandwidth):
+        selected = distances(x, x) if owner == 'source' else r2
+        h2 = jnp.sort(selected, axis=1)[:, bandwidth.k-1]
+        h = jnp.sqrt(h2)
+    else:
+        h = jnp.broadcast_to(bandwidth, (len(x) if owner == 'source' else len(q),))
+        h2 = h*h
+    h, h2 = (h[None, :], h2[None, :]) if owner == 'source' else (h[:, None], h2[:, None])
+    # Avoid an undefined sqrt derivative on the self diagonal.
+    u = jnp.where(r2 > 0, jnp.sqrt(jnp.where(r2 > 0, r2, 1)), 0)/h
+    if kernel == 'gaussian':
+        enclosed = erf(3/jnp.sqrt(2.)) - jnp.sqrt(2/jnp.pi)*3*jnp.exp(-4.5)
+        value = jnp.exp(-4.5*r2/h2) * 27 / ((2*jnp.pi)**1.5*h**3*enclosed)
+        value = jnp.where(r2 <= h2*(1+1e-14), value, 0)
+    else:
+        shape, norm = {
+            'tophat': (jnp.ones_like(u), .75),
+            'linear': (1-u, 3.),
+            'quadratic': ((1-u)**2, 7.5),
+            'cubic_spline': (jnp.where(u < .5, 1-6*u*u+6*u**3, 2*(1-u)**3), 8.),
+        }[kernel]
+        value = jnp.where(u < 1, norm*shape/(jnp.pi*h**3), 0)
+    return value @ (jnp.ones(len(x), x.dtype) if weights is None else weights)
+
+
+@pytest.mark.shrink_in_quick(keep_index=0)
+@pytest.mark.parametrize('owner,bandwidth_kind,self_query,kernel', [
+    ('source', 'scalar', True, 'cubic_spline'),
+    ('query', 'scalar', False, 'tophat'),
+    ('source', 'array', False, 'gaussian'),
+    ('query', 'array', True, 'linear'),
+    ('query', 'array', False, 'quadratic'),
+    ('source', 'knn', True, 'cubic_spline'),
+    ('query', 'knn', False, 'gaussian'),
+    ('source', 'knn', False, 'cubic_spline'),
+])
+def test_kde(owner, bandwidth_kind, self_query, kernel):
+    from jztree.kde import kde, KNNBandwidth
+    with jax.enable_x64():
+        x, q = get_pos(N=97, dtype=jnp.float64), get_pos(N=31, seed=7, dtype=jnp.float64)
+        q = None if self_query else q
+        n = len(x) if owner == 'source' or self_query else len(q)
+        bandwidth = {'scalar': .35, 'array': jnp.linspace(.25, .45, n),
+                     'knn': KNNBandwidth(k=12)}[bandwidth_kind]
+        w = None if bandwidth_kind == 'scalar' else jnp.linspace(.5, 1.5, len(x))
+        cfg = KNNConfig(tree=TreeConfig(max_leaf_size=8, stop_coarsen=2,
+                                       coarse_fac=2., alloc_fac_nodes=8.))
+        box = None if bandwidth_kind == 'scalar' else 1.
+        actual = kde.jit(x, bandwidth, weights=w, query=q, bandwidth_at=owner,
+                         kernel=kernel, boxsize=box, cfg=cfg)
+        expected = _kde_reference(x, q, w, bandwidth, owner, kernel, box)
+        assert actual.shape == (len(x) if self_query else len(q),)
+        np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=1e-7)
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('owner,bandwidth_kind,self_query', [
+    ('query', 'array', False),
+    ('source', 'array', False),
+    ('source', 'knn', False),
+    ('query', 'knn', True),
+])
+def test_kde_gradients(owner, bandwidth_kind, self_query):
+    from jztree.kde import kde, KNNBandwidth
+    with jax.enable_x64():
+        x, q = get_pos(N=73, dtype=jnp.float64), get_pos(N=23, seed=4, dtype=jnp.float64)
+        w = jnp.linspace(.5, 1.5, len(x))
+        h = jnp.linspace(.25, .45, len(x) if owner == 'source' or self_query else len(q))
+        factor = jnp.linspace(.7, 1.3, len(x) if self_query else len(q))
+        # Smooth support boundary avoids testing a derivative at a discontinuity.
+        kernel = 'cubic_spline' if bandwidth_kind == 'knn' else 'gaussian'
+        def loss(x, q, w, h, reference=False):
+            bandwidth = KNNBandwidth(k=12) if bandwidth_kind == 'knn' else h
+            query = None if self_query else q
+            result = (_kde_reference(x, query, w, bandwidth, owner, kernel, 1.) if reference else
+                      kde(x, bandwidth, weights=w, query=query, bandwidth_at=owner,
+                          kernel=kernel, boxsize=1.))
+            return jnp.sum(result*factor)
+        args = (x, q, w, h)
+        actual = jax.jit(jax.grad(loss, argnums=(0, 1, 2, 3)))(*args)
+        expected = jax.jit(jax.grad(lambda *a: loss(*a, reference=True), argnums=(0, 1, 2, 3)))(*args)
+        for a, b in zip(actual, expected):
+            np.testing.assert_allclose(a, b, rtol=2e-5, atol=2e-6)

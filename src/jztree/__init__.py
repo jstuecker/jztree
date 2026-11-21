@@ -12,6 +12,7 @@ from . import tools
 from . import comm
 from . import tree
 from . import knn
+from . import kde
 from . import fof
 
 del _load_backend

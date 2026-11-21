@@ -762,6 +762,11 @@ def _define_split_hierarchy(
         
         is_spl_on_level = jnp.array(new_is_spl, dtype=jnp.bool)
 
+    # Every plane needs both domain endpoints, even if its size threshold exceeds all
+    # particles of either type. Otherwise a coarse plane can contain no splits at all.
+    boundary = jnp.arange(len(lvl), dtype=jnp.int32)
+    is_spl_on_level = is_spl_on_level | (boundary == 0) | (boundary == nleaves)
+
     # Calculate a prefix accross hierarchy levels to densly stack the nodes later
     offsets = jnp.cumsum(is_spl_on_level.flatten(), dtype=jnp.int32).reshape(is_spl_on_level.shape)
     level_spl = jnp.pad(offsets[:,-1], (1,0), constant_values=np.int32(0)) # save level start/end points
