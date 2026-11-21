@@ -473,7 +473,7 @@ template<typename Reduction, int dim, typename tvec>
 __global__ void NeighbourReduceKernel(
     ConstInteractionList ilist, const int* splT, const Vec<dim,tvec>* xT,
     const int* splQ, const Vec<dim,tvec>* xQ, const tvec* bound_r2, const int* bound_nequal,
-    const tvec* fields, const tvec* query_fields, const tvec* params, tvec* output,
+    const tvec* fields, const tvec* query_fields, const tvec* params, const Vec<2,int>* source_identity, const Vec<2,int>* query_identity, tvec* output,
     float boxsize, size_t query_width, size_t output_width, bool output_to_source, bool sorted_ilist
 ) {
     int start = splQ[blockIdx.x], end = splQ[blockIdx.x+1];
@@ -490,7 +490,9 @@ __global__ void NeighbourReduceKernel(
         Reduction reduction(params, fields, query, out, sqrt(r2max));
         for_each_source(ilist, blockIdx.x, splT, xT, (const int*)nullptr, tile, pos, boxsize, r2max,
                         sorted_ilist, [&](const PosId<dim,tvec>& p, tvec r2) {
-            if (within_boundary(r2, r2max, remaining_equal) && active)
+            if (within_boundary(r2, r2max, remaining_equal) && active &&
+                !(source_identity && source_identity[p.id][0] == query_identity[iq][0] &&
+                  source_identity[p.id][1] == query_identity[iq][1]))
                 reduction.accumulate(wrapped_dx(p.pos, pos, boxsize), r2, p.id);
         });
         if (active) {
@@ -509,16 +511,17 @@ std::string NeighbourReduce(
     const int* ilist_spl, const int* ilist_isrc, const float* ilist_r2,
     const int* splT, const Vec<dim,tvec>* xT,
     const int* splQ, const Vec<dim,tvec>* xQ, const tvec* bound_r2, const int* bound_nequal,
-    const tvec* fields, const tvec* query_fields, const tvec* params,
+    const tvec* fields, const tvec* query_fields, const tvec* params, const Vec<2,int>* source_identity, const Vec<2,int>* query_identity,
     tvec* output, float boxsize,
     size_t size_leaves_query, size_t size_output,
-    size_t query_width, size_t output_width, bool output_to_source, bool sorted_ilist, size_t size_distances
+    size_t query_width, size_t output_width, bool output_to_source, bool sorted_ilist, size_t size_distances, size_t size_identity
 ) {
     if (!size_distances) ilist_r2 = nullptr;
+    if (!size_identity) source_identity = query_identity = nullptr;
     cudaMemsetAsync(output, 0, size_output * output_width * sizeof(tvec), stream);
     NeighbourReduceKernel<Reduction,dim,tvec><<<size_leaves_query, 32, 32*sizeof(PosId<dim,tvec>), stream>>>(
         {ilist_spl, ilist_isrc, ilist_r2}, splT, xT, splQ, xQ, bound_r2, bound_nequal, fields,
-        query_fields, params, output, boxsize, query_width, output_width, output_to_source, sorted_ilist);
+        query_fields, params, source_identity, query_identity, output, boxsize, query_width, output_width, output_to_source, sorted_ilist);
     return std::string();
 }
 
@@ -528,7 +531,7 @@ template<typename Reduction, int dim, typename tvec>
 __global__ void NeighbourReduceVJPKernel(
     ConstInteractionList ilist, const int* splT, const Vec<dim,tvec>* xT,
     const int* splQ, const Vec<dim,tvec>* xQ, const tvec* bound_r2, const int* bound_nequal,
-    const tvec* fields, const tvec* query_fields, const tvec* params,
+    const tvec* fields, const tvec* query_fields, const tvec* params, const Vec<2,int>* source_identity, const Vec<2,int>* query_identity,
     const tvec* cotangent, Vec<dim,tvec>* grad_source_pos, Vec<dim,tvec>* grad_query_pos,
     tvec* grad_fields, tvec* grad_query_fields, tvec* grad_radius, bool radius_gradient,
     float boxsize, size_t query_width, size_t output_width, bool output_to_source, bool sorted_ilist
@@ -553,12 +556,15 @@ __global__ void NeighbourReduceVJPKernel(
                         sorted_ilist, [&](const PosId<dim,tvec>& p, tvec r2) {
             if (!within_boundary(r2, r2max, remaining_equal) || !active) return;
             Vec<dim,tvec> dx = wrapped_dx(p.pos, pos, boxsize);
+            // Selection (including the kth neighbour) is unchanged by self exclusion.
+            if (r2 == r2max && remaining_equal == 0) { kth_id = p.id; kth_dx = dx; }
+            if (source_identity && source_identity[p.id][0] == query_identity[iq][0] &&
+                source_identity[p.id][1] == query_identity[iq][1]) return;
             auto pair_grad = reduction.accumulate(dx, r2, p.id);
             for (int d=0; d<dim; ++d) {
                 atomicAdd(&grad_source_pos[p.id][d], pair_grad[d]);
                 gpos[d] -= pair_grad[d];
             }
-            if (r2 == r2max && remaining_equal == 0) { kth_id = p.id; kth_dx = dx; }
         });
         if (active) {
             tvec radius = sqrt(r2max);
@@ -583,14 +589,15 @@ std::string NeighbourReduceVJP(
     const int* ilist_spl, const int* ilist_isrc, const float* ilist_r2,
     const int* splT, const Vec<dim,tvec>* xT,
     const int* splQ, const Vec<dim,tvec>* xQ, const tvec* bound_r2, const int* bound_nequal,
-    const tvec* fields, const tvec* query_fields, const tvec* params, const tvec* cotangent,
+    const tvec* fields, const tvec* query_fields, const tvec* params, const Vec<2,int>* source_identity, const Vec<2,int>* query_identity, const tvec* cotangent,
     Vec<dim,tvec>* grad_source_pos, Vec<dim,tvec>* grad_query_pos,
     tvec* grad_fields, tvec* grad_query_fields, tvec* grad_radius, bool radius_gradient, float boxsize,
     size_t size_leaves_query, size_t size_source, size_t size_query,
     size_t source_width, size_t query_width, size_t output_width, bool output_to_source, bool sorted_ilist,
-    size_t size_distances
+    size_t size_distances, size_t size_identity
 ) {
     if (!size_distances) ilist_r2 = nullptr;
+    if (!size_identity) source_identity = query_identity = nullptr;
     cudaMemsetAsync(grad_source_pos, 0, size_source*sizeof(Vec<dim,tvec>), stream);
     cudaMemsetAsync(grad_query_pos, 0, size_query*sizeof(Vec<dim,tvec>), stream);
     if (radius_gradient) cudaMemsetAsync(grad_radius, 0, size_query*sizeof(tvec), stream);
@@ -598,7 +605,7 @@ std::string NeighbourReduceVJP(
     cudaMemsetAsync(grad_query_fields, 0, size_query*query_width*sizeof(tvec), stream);
     NeighbourReduceVJPKernel<Reduction,dim,tvec><<<size_leaves_query,32,32*sizeof(PosId<dim,tvec>),stream>>>(
         {ilist_spl, ilist_isrc, ilist_r2}, splT, xT, splQ, xQ, bound_r2, bound_nequal, fields,
-        query_fields, params, cotangent, grad_source_pos, grad_query_pos, grad_fields, grad_query_fields,
+        query_fields, params, source_identity, query_identity, cotangent, grad_source_pos, grad_query_pos, grad_fields, grad_query_fields,
         grad_radius, radius_gradient, boxsize, query_width, output_width, output_to_source, sorted_ilist);
     return std::string();
 }

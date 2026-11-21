@@ -85,21 +85,26 @@ Mathematical choices are explicit arguments; ``cfg`` only controls execution::
 
     rho = jz.kde.kde.jit(pos, bandwidth=KNNBandwidth(k=64))
     rho_query = jz.kde.kde.jit(pos, bandwidth=0.1, query=output_points,
-                              weights=mass, kernel="gaussian", cutoff_sigma=3.)
+                              weights=mass, kernel="gaussian", cutoff_sigma=3., exclude_self=False)
     rho_query = jz.kde.kde.jit(pos, bandwidth=source_radii, query=output_points,
-                              bandwidth_at="source")
+                              bandwidth_at="source", exclude_self=False)
 
 ``bandwidth_at="source"`` assigns a normalized kernel to each source, preserving
 its integrated weight. ``"query"`` assigns the radius to each output point;
 with spatially varying radii this need not preserve integrated weight. Bandwidth
 always means the support radius. Arrays match the owning population, and kNN
 bandwidths always measure distances to sources, counting self when applicable.
+By default, ``exclude_self=True`` removes each particle's own contribution when
+``query=None``. Distinct coincident particles still contribute, and self still
+counts toward ``KNNBandwidth(k)``. Pass ``exclude_self=False`` to include self or
+when supplying explicit query points, for which no identity mapping is available.
+
 Outputs have shape ``(Nquery,)`` in input order. Weights are scalar per source and
 default to one; divide them by their sum if a probability density is desired.
 
 Reverse-mode gradients include positions, weights and bandwidths. The inferred
 kth-distance gradient is included, with neighbour selection held fixed. Kernels
-are restricted to 3D and require positive finite radii. Kernel-parameter gradients
+support 2D and 3D and require positive finite radii. Kernel-parameter gradients
 are unsupported for now. No full neighbour lists are returned or stored.
 
 Both ``KNNConfig`` and ``QueryBallConfig`` can supply execution settings. Their

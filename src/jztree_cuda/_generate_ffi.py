@@ -77,12 +77,13 @@ functions["KnnLeaf2Leaf"].par["size_id"].expression = "knn_id->element_count()"
 functions["KnnLeaf2Leaf"].par["size_boundary"].expression = "boundary_r2->element_count()"
 
 for name, types in (("NeighbourReduce", reduction_types), ("NeighbourReduceVJP", vjp_types)):
-    add_dim_dtype_templates(functions[name], "xT", (3,), knn_types)
+    add_dim_dtype_templates(functions[name], "xT", (2,3), knn_types)
     functions[name] = ReductionFunction(**vars(functions[name]))
     functions[name].template_par["Reduction"] = ReductionTypeParameter(
         type="typename", name="Reduction", instances=types, attribute_name="specialization")
     expressions = {
         "size_distances": "ilist_r2.element_count()",
+        "size_identity": "source_identity.element_count()",
         "size_leaves_query": "splQ.element_count() - 1",
         "query_width": "query_fields.dimensions()[1]",
     }
