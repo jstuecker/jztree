@@ -891,9 +891,13 @@ __global__ void NodePairCountInsert(
                                 break; // We have run out of space, just return
 
                             if(r2 == 0.f && sorted_ilist) {
-                                // For the direct neighbourhood we add a tiny contribution of the maximum
-                                // distance so that sorting guarantees that we start with the node itself
-                                r2 = 1e-10f*(float)bounds_maxdist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
+                                // Zero-bound interactions get a sorting key in [-1, 0), increasing with their
+                                // upper distance, so that the sort puts the closest ones first. Because the keys
+                                // are never positive they always pass the pruning comparisons against the
+                                // (non-negative) search radii, i.e. the ordering heuristic cannot prune them.
+                                // (Very small upper distances may give tied keys, which is fine.)
+                                const tvec upper_r2 = bounds_maxdist2<dim,tvec>({lowerT[j], upperT[j]}, {lowerQ, upperQ}, boxsize);
+                                r2 = static_cast<float>(-tvec(1) / (tvec(1) + upper_r2));
                             }
 
                             if(node_ilist.rad2) node_ilist.rad2[offset] = r2;
