@@ -8,6 +8,8 @@
   with source/query-owned scalar, array or kNN support radii and normalized
   polynomial/spline/Gaussian kernels. Includes position, weight and radius VJPs
   without full neighbour-list outputs. Add differentiable kth-only `drmax` output.
+* Reuse one combined tree and sorting/ownership maps for source-owned kNN KDE
+  evaluated at separate output points. Bandwidths stay in tree order between walks.
 * Preserve both domain endpoints on coarse tree planes even when a plane can
   hold every particle in one node; fixes empty searches for small combined trees.
 * Share search allocation settings between `KNNConfig` and `QueryBallConfig`;

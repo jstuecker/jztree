@@ -1,5 +1,6 @@
 """Kernel density estimates with source- or query-owned support radii."""
 from typing import Literal
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -7,9 +8,13 @@ from jax.sharding import PartitionSpec as P
 
 from .config import KNNConfig, QueryBallConfig
 from .config_utils import config_dataclass, static_field
-from .data import Pos, get_pos
+from .data import Pos, get_pos, get_num
 from .jax_ext import jitable
-from .knn import knn, knn_reduction, query_ball_reduction
+from .knn import knn_reduction, query_ball_reduction
+from .knn import (_search_particles, _prepare_neighbour_tree, _search_neighbour_tree,
+                  _knn_dual_walk, _knn_leaf2leaf, _selected_distances, _query_ball_dual_walk,
+                  _reduce_neighbours, _restore_reduction_order, _fixed_reduction_params)
+from .checks import raise_if
 from .neighbour_reductions import GaussianKDE, PolynomialKDE
 
 
@@ -30,7 +35,7 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
         bandwidth_at: Literal['source', 'query'] = 'source',
         kernel: Literal['tophat', 'linear', 'quadratic', 'cubic_spline', 'gaussian'] = 'cubic_spline',
         cutoff_sigma: float = 3., boxsize: float | None = None,
-        cfg: KNNConfig | QueryBallConfig | None = None) -> jax.Array:
+        cfg: KNNConfig | None = None) -> jax.Array:
     """Estimate a weighted density at query points, or at sources when query is omitted.
 
     bandwidth is a positive support radius, an array with one radius per owning point,
@@ -43,7 +48,8 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
     The Gaussian is truncated at the support radius, with sigma=radius/cutoff_sigma,
     and normalized within that sphere. Polynomial kernels vanish at and beyond the
     support boundary; the truncated Gaussian includes the boundary. Fused kNN reductions
-    retain the existing k-neighbour tie selection; radius searches include all boundary ties. For self queries, self counts toward k.
+    retain the existing k-neighbour tie selection; radius searches include all boundary ties.
+    For self queries, self counts toward k.
 
     Returns shape (Nquery,) in input order. Reverse-mode differentiation supports
     positions, weights and supplied radii, including the kth-distance contribution for
@@ -81,11 +87,8 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
                              boxsize=boxsize, cfg=cfg, **field_args)[:, 0]
 
     if inferred:
-        # Source bandwidths depend on sources, never on the output points. drmax keeps
-        # one selected index per source and propagates gradients through that distance.
-        radius = knn(sources, bandwidth.k, result='drmax', boxsize=boxsize, cfg=cfg)
-    else:
-        radius = bandwidth
+        return _source_bandwidth_kde(sources, query, fields, bandwidth.k, reduction, boxsize, cfg)
+    radius = bandwidth
     if scatter:
         # Search roles are reversed: original sources own the radii and scatter their
         # weights to the original query points. Restoration follows the receiving set.
@@ -94,3 +97,49 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
             boxsize=boxsize, cfg=cfg)[:, 0]
     return query_ball_reduction(sources, radius, reduction, part_query=query,
         source_fields=fields, boxsize=boxsize, cfg=cfg)[:, 0]
+
+
+def _source_bandwidth_kde(sources, query, weights, k, reduction, boxsize, cfg):
+    """Two walks on one combined tree: source bandwidths, then source-to-output scatter."""
+    if k < 1:
+        raise ValueError('k must be positive')
+    x, q = get_pos(sources), get_pos(query)
+    if x.shape[1] != 3 or q.shape[1] != 3:
+        raise ValueError('The current reduction backend supports 3D positions')
+    if x.dtype not in (jnp.float32, jnp.float64) or q.dtype != x.dtype:
+        raise TypeError('Source/query positions must have matching float32 or float64 dtype')
+    weights = jnp.empty((len(x), 0), x.dtype) if weights is None else weights
+    fields = jnp.empty((len(q), 0), x.dtype)
+    # For the scatter, original sources are the radius-owning queries. Sort their
+    # weights together with positions; original output points carry no fields.
+    target, source = _search_particles(query, sources, fields=fields, query_fields=weights)
+    prepared = _prepare_neighbour_tree(source, target, None, cfg, 'input')
+
+    def bandwidth_pairs(th, particles):
+        return _knn_dual_walk(th, k, boxsize=boxsize, alloc_fac_ilist=cfg.alloc_fac_ilist,
+                              alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes, sort_ilist=cfg.sort_ilist)
+
+    search = _search_neighbour_tree(prepared, cfg, bandwidth_pairs)
+    _, indices = _knn_leaf2leaf(search.ilist, search.source_splits,
+        jax.lax.stop_gradient(search.source.pos), splQ=search.query_splits,
+        xQ=jax.lax.stop_gradient(search.query.pos), k=k, boxsize=boxsize,
+        return_rad=False, return_idx=True, kth_only=True, sort_ilist=cfg.sort_ilist)
+    source, target = prepared.particles
+    count = get_num(source, default_to_length=True)
+    radius = _selected_distances(search.source.pos, source.pos, indices, boxsize, True, count)
+    valid = jnp.arange(len(radius)) < count
+    radius = radius + raise_if(jnp.any(valid & (~jnp.isfinite(radius) | (radius <= 0))),
+                              'KDE needs k finite neighbours and a positive kth radius')
+    # Keep radii in the shared tree order, avoiding a round-trip to input ownership.
+    prepared = prepared._replace(particles=(replace(source, radius=radius), target))
+
+    def radius_pairs(th, particles):
+        return _query_ball_dual_walk(th, particles.radius, query_type=0, boxsize=boxsize,
+            alloc_fac_ilist=cfg.alloc_fac_ilist, alloc_fac_comm_nodes=cfg.alloc_fac_comm_nodes)
+
+    search = _search_neighbour_tree(prepared, cfg, radius_pairs, source_type=1, query_type=0,
+                                    return_plan=True)
+    params = _fixed_reduction_params(reduction.params(x.dtype, k=None))
+    result = _reduce_neighbours(search, params, reduction, fields.shape, weights.shape,
+                                None, boxsize, 1, True, False)
+    return _restore_reduction_order(result, search, True, 'input')[:, 0]

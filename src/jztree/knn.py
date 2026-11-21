@@ -324,12 +324,16 @@ class _NeighbourSearch(NamedTuple):
     reverse_plan: Any        # exchange plan to return per-source results (return_plan=True)
 
 
-def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ilist, return_plan=False):
-    """Sort particles, build the tree and the leaf interaction list, and fetch source data.
+class _NeighbourTree(NamedTuple):
+    tree: TreeHierarchy
+    particles: tuple
+    origins: tuple
+    counts: tuple
+    sizes: tuple
 
-    build_ilist(th, query_particles) returns the leaf interaction list. With cfg.extra_pad_fac,
-    multi-GPU inputs are padded internally (see _restore_query_order for the outputs).
-    """
+
+def _prepare_neighbour_tree(part, part_query, th, cfg, output_order):
+    """Sort populations once and retain their tree and input-ownership maps."""
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
@@ -370,13 +374,29 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
         origin, num_origin = init_origin(partz)
         origin_q, num_origin_q = init_origin(partz_q)
 
+    if part_query is None:
+        return _NeighbourTree(th, (partz,), (origin,), (num_origin,), (source_size,))
+    return _NeighbourTree(th, (partz, partz_q), (origin, origin_q),
+                          (num_origin, num_origin_q), (source_size, query_size))
+
+
+def _search_neighbour_tree(prepared, cfg, build_ilist, source_type=0, query_type=0,
+                           return_plan=False):
+    """Walk a prepared tree and fetch the selected source population for its leaf pairs."""
+    rank, _, axis_name = get_rank_info()
+    in_smap = in_shard_map_context()
+    th = prepared.tree
+    partz, partz_q = prepared.particles[source_type], prepared.particles[query_type]
+    origin, origin_q = prepared.origins[source_type], prepared.origins[query_type]
+    num_origin, num_origin_q = prepared.counts[source_type], prepared.counts[query_type]
+    source_size, query_size = prepared.sizes[source_type], prepared.sizes[query_type]
     origin_cts = jax.lax.all_gather(num_origin, axis_name=axis_name)
 
     # Build Leaf-leaf interaction list through dual tree walk
     ilist = build_ilist(th, partz_q)
 
     # Request particle data for interactions
-    spl = th.splits_leaf_to_part(ptype=0)
+    spl = th.splits_leaf_to_part(ptype=source_type)
     num_leaf_nodes = len(spl)
     reverse_plan = None
     if in_smap:
@@ -400,11 +420,17 @@ def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ili
     else:
         partz_req, origin_req = partz, origin
 
-    spl_q = th.splits_leaf_to_part(ptype = 0 if part_query is None else 1)
+    spl_q = th.splits_leaf_to_part(ptype=query_type)
 
     return _NeighbourSearch(partz_req, partz_q, origin_req, origin_q, num_origin_q, origin_cts,
                             ilist, spl, spl_q, origin, query_size, partz, num_origin, source_size,
                             reverse_plan)
+
+
+def _prepare_neighbour_search(part, part_query, th, cfg, output_order, build_ilist, return_plan=False):
+    prepared = _prepare_neighbour_tree(part, part_query, th, cfg, output_order)
+    return _search_neighbour_tree(prepared, cfg, build_ilist,
+                                  query_type=0 if part_query is None else 1, return_plan=return_plan)
 
 
 def _restore_query_order(res, origin_q, num_origin_q, partz_q, output_order, size=None):
@@ -425,6 +451,21 @@ def _restore_query_order(res, origin_q, num_origin_q, partz_q, output_order, siz
     if size is not None: # remove the internal padding again
         res = tree_map_by_len(lambda x: x[:size], res, len(origin_q.idx))
     return res
+
+def _selected_distances(source, query, indices, boxsize, kth_only, query_count):
+    """Differentiate distances with the selected neighbour IDs held fixed."""
+    dx = (query if kth_only else query[:, None]) - source[indices]
+    if boxsize is not None and boxsize > 0:
+        dx = jnp.where(dx < -0.5 * boxsize, dx + boxsize, dx)
+        dx = jnp.where(dx >= 0.5 * boxsize, dx - boxsize, dx)
+    if not kth_only:
+        return jnp.linalg.norm(dx, axis=-1)
+    valid = (indices >= 0) & (jnp.arange(len(query)) < query_count)
+    dx = jnp.where(valid[:, None], dx, 0)
+    # Padding must have a finite backward path; valid zero-distance derivatives stay undefined.
+    r2 = jnp.where(valid, jnp.sum(dx*dx, axis=-1), 1)
+    return jnp.where(valid, jnp.sqrt(r2), jnp.inf)
+
 
 # ------------------------------------------------------------------------------------------------ #
 #                                       User Exposed Function                                      #
@@ -526,20 +567,8 @@ def knn(
         if key in ("rad", "rmax"):
             res.append(rnnz)
         elif key in ("drad", "drmax"): # Recompute only the selected distances
-            x, xq = get_pos(partz_req), get_pos(partz_q)
-            dx = (xq if kth_only else xq[:, None]) - x[innz]
-            if boxsize is not None and boxsize > 0:
-                dx = jnp.where(dx < -0.5 * boxsize, dx + boxsize, dx)
-                dx = jnp.where(dx >= 0.5 * boxsize, dx - boxsize, dx)
-            if kth_only:
-                valid = (innz >= 0) & (jnp.arange(len(xq)) < get_num(partz_q, default_to_length=True))
-                dx = jnp.where(valid[:, None], dx, 0)
-                r2 = jnp.sum(dx*dx, axis=-1)
-                # The zero-distance derivative is undefined; choose zero for coincident points.
-                radius = jnp.where(r2 > 0, jnp.sqrt(jnp.where(r2 > 0, r2, 1)), 0)
-                res.append(jnp.where(valid, radius, jnp.inf))
-            else:
-                res.append(jnp.linalg.norm(dx, axis=-1))
+            res.append(_selected_distances(get_pos(partz_req), get_pos(partz_q), innz,
+                boxsize, kth_only, get_num(partz_q, default_to_length=True)))
         elif key == "rankidx":
             res.append(jax.tree.map(lambda x: x[innz], origin_req))
         elif key in ("globalidx", "imax"):
@@ -873,6 +902,11 @@ def _neighbour_reduction(part, k, reduction_type, source_fields, query_fields,
     result = _reduce_neighbours(search, params, reduction_type, source_fields.shape, query_fields.shape,
                                 k, boxsize, output_width, scatter,
                                 cfg.sort_ilist if k is not None else False)
+    return _restore_reduction_order(result, search, scatter, output_order)
+
+
+def _restore_reduction_order(result, search, scatter, output_order):
+    """Return reductions to their receiving particles, reversing remote scatters."""
     if not scatter:
         return _restore_query_order(result, search.query_origin, search.query_count,
                                     search.query, output_order, search.query_size)
@@ -881,7 +915,7 @@ def _neighbour_reduction(part, k, reduction_type, source_fields, query_fields,
         returned, _ = all_to_all_with_splits(result, recv_splits, output=jnp.zeros_like(result))
         valid = jnp.arange(len(child_id)) < send_splits[-1]
         ids = jnp.where(valid, child_id, len(search.local_source.pos))
-        result = jnp.zeros((len(search.local_source.pos), output_width), pos.dtype).at[ids].add(
+        result = jnp.zeros((len(search.local_source.pos), result.shape[1]), result.dtype).at[ids].add(
             jnp.where(valid[:, None], returned, 0), mode='drop')
     return _restore_query_order(result, search.local_origin, search.local_count,
                                 search.local_source, output_order, search.source_size)
