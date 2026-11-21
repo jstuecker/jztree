@@ -162,14 +162,18 @@ def get_rank_info(axis_name = None) -> Tuple[int, int, str]:
     return rank, ndev, axis_name
 
 def pcast_vma(x, vma):
-    """Add missing varying axes, preserving axes on which x already varies."""
-    missing = tuple(axis for axis in vma if axis not in get_vma(x))
-    if not missing:
-        return x
-    if hasattr(jax.lax, "pcast"):
-        return jax.lax.pcast(x, missing, to="varying")
-    else:
-        return jax.lax.pvary(x, missing)
+    """Add missing varying axes to each pytree leaf, preserving existing axes."""
+    axes = (vma,) if isinstance(vma, str) else tuple(vma)
+
+    def cast(leaf):
+        missing = tuple(axis for axis in axes if axis not in get_vma(leaf))
+        if not missing:
+            return leaf
+        if hasattr(jax.lax, "pcast"):
+            return jax.lax.pcast(leaf, missing, to="varying")
+        return jax.lax.pvary(leaf, missing)
+
+    return jax.tree.map(cast, x)
 
 def get_vma(x):
     xtype = jax.typeof(x)
@@ -182,7 +186,7 @@ def get_vma(x):
     return xtype.manual_axis_type.varying
 
 def pcast_like(x, like):
-    """Ensure x varies over like's varying axes without removing existing ones."""
+    """Ensure each leaf of x varies over like's axes without removing existing ones."""
     return pcast_vma(x, get_vma(like))
 
 # ------------------------------------------------------------------------------------------------ #

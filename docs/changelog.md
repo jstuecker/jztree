@@ -4,6 +4,10 @@
 
 ### Features and performance
 
+* Apply varying-axis conversions per pytree leaf, preserving tuples and nested
+  containers with mixed varying states. Fixes the distributed FoF tuple call to
+  `pcast_like`; accept a single axis name as well as an iterable of names.
+
 * Make `pcast_vma` and `pcast_like` safe for already-varying inputs by marking
   only missing axes. Preserve any additional varying axes; fixes distributed
   sorting on JAX 0.8.1 and shared helper calls used by jz-fmm.
