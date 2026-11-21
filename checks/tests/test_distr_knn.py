@@ -274,7 +274,9 @@ def test_distr_kde(owner, inferred, separate, dim):
         part = replace(part, pos=part.pos.at[:, 0, :].set(.5))
     cfg = _full_exchange(KNNConfig())
     cfg.tree.max_leaf_size = 16
-    cfg.tree.stop_coarsen = 2
+    # Keep several topnodes per rank even with this small particle sample.
+    cfg.tree.coarse_fac = 2.
+    cfg.tree.stop_coarsen = 8 * jax.device_count()
     cfg.tree.alloc_fac_nodes = 8.
     weights = .5 + part.pos[..., 0]
     receiver = query if separate else part
