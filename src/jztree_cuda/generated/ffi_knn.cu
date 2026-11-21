@@ -445,29 +445,133 @@ ffi::Error NeighbourReduceFFIHost(
         {{5, 3, DT::F64},
             &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 5>, 3, double>},
         {{6, 2, DT::F32},
-            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 8>, 2, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 6>, 2, float>},
         {{6, 2, DT::F64},
-            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 8>, 2, double>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 6>, 2, double>},
         {{6, 3, DT::F32},
-            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 8>, 3, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 6>, 3, float>},
         {{6, 3, DT::F64},
-            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 8>, 3, double>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 6>, 3, double>},
         {{7, 2, DT::F32},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, false>, 2, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 7>, 2, float>},
         {{7, 2, DT::F64},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, false>, 2, double>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 7>, 2, double>},
         {{7, 3, DT::F32},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, false>, 3, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 7>, 3, float>},
         {{7, 3, DT::F64},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, false>, 3, double>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 7>, 3, double>},
         {{8, 2, DT::F32},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, true>, 2, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 8>, 2, float>},
         {{8, 2, DT::F64},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, true>, 2, double>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 8>, 2, double>},
         {{8, 3, DT::F32},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, true>, 3, float>},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 8>, 3, float>},
         {{8, 3, DT::F64},
-            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, true>, 3, double>}
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 8>, 3, double>},
+        {{9, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 9>, 2, float>},
+        {{9, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 9>, 2, double>},
+        {{9, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 9>, 3, float>},
+        {{9, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 9>, 3, double>},
+        {{10, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, float, 10>, 2, float>},
+        {{10, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<2, double, 10>, 2, double>},
+        {{10, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, float, 10>, 3, float>},
+        {{10, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<PolynomialKDE<3, double, 10>, 3, double>},
+        {{11, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 0>, 2, float>},
+        {{11, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 0>, 2, double>},
+        {{11, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 0>, 3, float>},
+        {{11, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 0>, 3, double>},
+        {{12, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 1>, 2, float>},
+        {{12, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 1>, 2, double>},
+        {{12, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 1>, 3, float>},
+        {{12, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 1>, 3, double>},
+        {{13, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 2>, 2, float>},
+        {{13, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 2>, 2, double>},
+        {{13, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 2>, 3, float>},
+        {{13, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 2>, 3, double>},
+        {{14, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 3>, 2, float>},
+        {{14, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 3>, 2, double>},
+        {{14, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 3>, 3, float>},
+        {{14, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 3>, 3, double>},
+        {{15, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 4>, 2, float>},
+        {{15, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 4>, 2, double>},
+        {{15, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 4>, 3, float>},
+        {{15, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 4>, 3, double>},
+        {{16, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 5>, 2, float>},
+        {{16, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 5>, 2, double>},
+        {{16, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 5>, 3, float>},
+        {{16, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 5>, 3, double>},
+        {{17, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 6>, 2, float>},
+        {{17, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 6>, 2, double>},
+        {{17, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 6>, 3, float>},
+        {{17, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 6>, 3, double>},
+        {{18, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 7>, 2, float>},
+        {{18, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 7>, 2, double>},
+        {{18, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 7>, 3, float>},
+        {{18, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 7>, 3, double>},
+        {{19, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 8>, 2, float>},
+        {{19, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 8>, 2, double>},
+        {{19, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 8>, 3, float>},
+        {{19, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 8>, 3, double>},
+        {{20, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 9>, 2, float>},
+        {{20, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 9>, 2, double>},
+        {{20, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 9>, 3, float>},
+        {{20, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 9>, 3, double>},
+        {{21, 2, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, float, 10>, 2, float>},
+        {{21, 2, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<2, double, 10>, 2, double>},
+        {{21, 3, DT::F32},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, float, 10>, 3, float>},
+        {{21, 3, DT::F64},
+            &NeighbourReduceDispatchWrapper<GaussianKDE<3, double, 10>, 3, double>}
     };
 
     const TTuple key = TTuple(Reduction, dim, tvec);
@@ -501,18 +605,70 @@ ffi::Error NeighbourReduceFFIHost(
             "(PolynomialKDE<2, double, 5>, 2, double), "
             "(PolynomialKDE<3, float, 5>, 3, float), "
             "(PolynomialKDE<3, double, 5>, 3, double), "
+            "(PolynomialKDE<2, float, 6>, 2, float), "
+            "(PolynomialKDE<2, double, 6>, 2, double), "
+            "(PolynomialKDE<3, float, 6>, 3, float), "
+            "(PolynomialKDE<3, double, 6>, 3, double), "
+            "(PolynomialKDE<2, float, 7>, 2, float), "
+            "(PolynomialKDE<2, double, 7>, 2, double), "
+            "(PolynomialKDE<3, float, 7>, 3, float), "
+            "(PolynomialKDE<3, double, 7>, 3, double), "
             "(PolynomialKDE<2, float, 8>, 2, float), "
             "(PolynomialKDE<2, double, 8>, 2, double), "
             "(PolynomialKDE<3, float, 8>, 3, float), "
             "(PolynomialKDE<3, double, 8>, 3, double), "
-            "(GaussianKDE<2, float, false>, 2, float), "
-            "(GaussianKDE<2, double, false>, 2, double), "
-            "(GaussianKDE<3, float, false>, 3, float), "
-            "(GaussianKDE<3, double, false>, 3, double), "
-            "(GaussianKDE<2, float, true>, 2, float), "
-            "(GaussianKDE<2, double, true>, 2, double), "
-            "(GaussianKDE<3, float, true>, 3, float), "
-            "(GaussianKDE<3, double, true>, 3, double)"
+            "(PolynomialKDE<2, float, 9>, 2, float), "
+            "(PolynomialKDE<2, double, 9>, 2, double), "
+            "(PolynomialKDE<3, float, 9>, 3, float), "
+            "(PolynomialKDE<3, double, 9>, 3, double), "
+            "(PolynomialKDE<2, float, 10>, 2, float), "
+            "(PolynomialKDE<2, double, 10>, 2, double), "
+            "(PolynomialKDE<3, float, 10>, 3, float), "
+            "(PolynomialKDE<3, double, 10>, 3, double), "
+            "(GaussianKDE<2, float, 0>, 2, float), "
+            "(GaussianKDE<2, double, 0>, 2, double), "
+            "(GaussianKDE<3, float, 0>, 3, float), "
+            "(GaussianKDE<3, double, 0>, 3, double), "
+            "(GaussianKDE<2, float, 1>, 2, float), "
+            "(GaussianKDE<2, double, 1>, 2, double), "
+            "(GaussianKDE<3, float, 1>, 3, float), "
+            "(GaussianKDE<3, double, 1>, 3, double), "
+            "(GaussianKDE<2, float, 2>, 2, float), "
+            "(GaussianKDE<2, double, 2>, 2, double), "
+            "(GaussianKDE<3, float, 2>, 3, float), "
+            "(GaussianKDE<3, double, 2>, 3, double), "
+            "(GaussianKDE<2, float, 3>, 2, float), "
+            "(GaussianKDE<2, double, 3>, 2, double), "
+            "(GaussianKDE<3, float, 3>, 3, float), "
+            "(GaussianKDE<3, double, 3>, 3, double), "
+            "(GaussianKDE<2, float, 4>, 2, float), "
+            "(GaussianKDE<2, double, 4>, 2, double), "
+            "(GaussianKDE<3, float, 4>, 3, float), "
+            "(GaussianKDE<3, double, 4>, 3, double), "
+            "(GaussianKDE<2, float, 5>, 2, float), "
+            "(GaussianKDE<2, double, 5>, 2, double), "
+            "(GaussianKDE<3, float, 5>, 3, float), "
+            "(GaussianKDE<3, double, 5>, 3, double), "
+            "(GaussianKDE<2, float, 6>, 2, float), "
+            "(GaussianKDE<2, double, 6>, 2, double), "
+            "(GaussianKDE<3, float, 6>, 3, float), "
+            "(GaussianKDE<3, double, 6>, 3, double), "
+            "(GaussianKDE<2, float, 7>, 2, float), "
+            "(GaussianKDE<2, double, 7>, 2, double), "
+            "(GaussianKDE<3, float, 7>, 3, float), "
+            "(GaussianKDE<3, double, 7>, 3, double), "
+            "(GaussianKDE<2, float, 8>, 2, float), "
+            "(GaussianKDE<2, double, 8>, 2, double), "
+            "(GaussianKDE<3, float, 8>, 3, float), "
+            "(GaussianKDE<3, double, 8>, 3, double), "
+            "(GaussianKDE<2, float, 9>, 2, float), "
+            "(GaussianKDE<2, double, 9>, 2, double), "
+            "(GaussianKDE<3, float, 9>, 3, float), "
+            "(GaussianKDE<3, double, 9>, 3, double), "
+            "(GaussianKDE<2, float, 10>, 2, float), "
+            "(GaussianKDE<2, double, 10>, 2, double), "
+            "(GaussianKDE<3, float, 10>, 3, float), "
+            "(GaussianKDE<3, double, 10>, 3, double)"
         );
     }
     NeighbourReduceDispatchFn instance = it->second;
@@ -794,29 +950,133 @@ ffi::Error NeighbourReduceVJPFFIHost(
         {{5, 3, DT::F64},
             &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 5>, 3, double>},
         {{6, 2, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 8>, 2, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 6>, 2, float>},
         {{6, 2, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 8>, 2, double>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 6>, 2, double>},
         {{6, 3, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 8>, 3, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 6>, 3, float>},
         {{6, 3, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 8>, 3, double>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 6>, 3, double>},
         {{7, 2, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, false>, 2, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 7>, 2, float>},
         {{7, 2, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, false>, 2, double>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 7>, 2, double>},
         {{7, 3, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, false>, 3, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 7>, 3, float>},
         {{7, 3, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, false>, 3, double>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 7>, 3, double>},
         {{8, 2, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, true>, 2, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 8>, 2, float>},
         {{8, 2, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, true>, 2, double>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 8>, 2, double>},
         {{8, 3, DT::F32},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, true>, 3, float>},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 8>, 3, float>},
         {{8, 3, DT::F64},
-            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, true>, 3, double>}
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 8>, 3, double>},
+        {{9, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 9>, 2, float>},
+        {{9, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 9>, 2, double>},
+        {{9, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 9>, 3, float>},
+        {{9, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 9>, 3, double>},
+        {{10, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, float, 10>, 2, float>},
+        {{10, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<2, double, 10>, 2, double>},
+        {{10, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, float, 10>, 3, float>},
+        {{10, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<PolynomialKDEVJP<3, double, 10>, 3, double>},
+        {{11, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 0>, 2, float>},
+        {{11, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 0>, 2, double>},
+        {{11, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 0>, 3, float>},
+        {{11, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 0>, 3, double>},
+        {{12, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 1>, 2, float>},
+        {{12, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 1>, 2, double>},
+        {{12, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 1>, 3, float>},
+        {{12, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 1>, 3, double>},
+        {{13, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 2>, 2, float>},
+        {{13, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 2>, 2, double>},
+        {{13, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 2>, 3, float>},
+        {{13, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 2>, 3, double>},
+        {{14, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 3>, 2, float>},
+        {{14, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 3>, 2, double>},
+        {{14, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 3>, 3, float>},
+        {{14, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 3>, 3, double>},
+        {{15, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 4>, 2, float>},
+        {{15, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 4>, 2, double>},
+        {{15, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 4>, 3, float>},
+        {{15, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 4>, 3, double>},
+        {{16, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 5>, 2, float>},
+        {{16, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 5>, 2, double>},
+        {{16, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 5>, 3, float>},
+        {{16, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 5>, 3, double>},
+        {{17, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 6>, 2, float>},
+        {{17, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 6>, 2, double>},
+        {{17, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 6>, 3, float>},
+        {{17, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 6>, 3, double>},
+        {{18, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 7>, 2, float>},
+        {{18, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 7>, 2, double>},
+        {{18, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 7>, 3, float>},
+        {{18, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 7>, 3, double>},
+        {{19, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 8>, 2, float>},
+        {{19, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 8>, 2, double>},
+        {{19, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 8>, 3, float>},
+        {{19, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 8>, 3, double>},
+        {{20, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 9>, 2, float>},
+        {{20, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 9>, 2, double>},
+        {{20, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 9>, 3, float>},
+        {{20, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 9>, 3, double>},
+        {{21, 2, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, float, 10>, 2, float>},
+        {{21, 2, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<2, double, 10>, 2, double>},
+        {{21, 3, DT::F32},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, float, 10>, 3, float>},
+        {{21, 3, DT::F64},
+            &NeighbourReduceVJPDispatchWrapper<GaussianKDEVJP<3, double, 10>, 3, double>}
     };
 
     const TTuple key = TTuple(Reduction, dim, tvec);
@@ -850,18 +1110,70 @@ ffi::Error NeighbourReduceVJPFFIHost(
             "(PolynomialKDEVJP<2, double, 5>, 2, double), "
             "(PolynomialKDEVJP<3, float, 5>, 3, float), "
             "(PolynomialKDEVJP<3, double, 5>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 6>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 6>, 2, double), "
+            "(PolynomialKDEVJP<3, float, 6>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 6>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 7>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 7>, 2, double), "
+            "(PolynomialKDEVJP<3, float, 7>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 7>, 3, double), "
             "(PolynomialKDEVJP<2, float, 8>, 2, float), "
             "(PolynomialKDEVJP<2, double, 8>, 2, double), "
             "(PolynomialKDEVJP<3, float, 8>, 3, float), "
             "(PolynomialKDEVJP<3, double, 8>, 3, double), "
-            "(GaussianKDEVJP<2, float, false>, 2, float), "
-            "(GaussianKDEVJP<2, double, false>, 2, double), "
-            "(GaussianKDEVJP<3, float, false>, 3, float), "
-            "(GaussianKDEVJP<3, double, false>, 3, double), "
-            "(GaussianKDEVJP<2, float, true>, 2, float), "
-            "(GaussianKDEVJP<2, double, true>, 2, double), "
-            "(GaussianKDEVJP<3, float, true>, 3, float), "
-            "(GaussianKDEVJP<3, double, true>, 3, double)"
+            "(PolynomialKDEVJP<2, float, 9>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 9>, 2, double), "
+            "(PolynomialKDEVJP<3, float, 9>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 9>, 3, double), "
+            "(PolynomialKDEVJP<2, float, 10>, 2, float), "
+            "(PolynomialKDEVJP<2, double, 10>, 2, double), "
+            "(PolynomialKDEVJP<3, float, 10>, 3, float), "
+            "(PolynomialKDEVJP<3, double, 10>, 3, double), "
+            "(GaussianKDEVJP<2, float, 0>, 2, float), "
+            "(GaussianKDEVJP<2, double, 0>, 2, double), "
+            "(GaussianKDEVJP<3, float, 0>, 3, float), "
+            "(GaussianKDEVJP<3, double, 0>, 3, double), "
+            "(GaussianKDEVJP<2, float, 1>, 2, float), "
+            "(GaussianKDEVJP<2, double, 1>, 2, double), "
+            "(GaussianKDEVJP<3, float, 1>, 3, float), "
+            "(GaussianKDEVJP<3, double, 1>, 3, double), "
+            "(GaussianKDEVJP<2, float, 2>, 2, float), "
+            "(GaussianKDEVJP<2, double, 2>, 2, double), "
+            "(GaussianKDEVJP<3, float, 2>, 3, float), "
+            "(GaussianKDEVJP<3, double, 2>, 3, double), "
+            "(GaussianKDEVJP<2, float, 3>, 2, float), "
+            "(GaussianKDEVJP<2, double, 3>, 2, double), "
+            "(GaussianKDEVJP<3, float, 3>, 3, float), "
+            "(GaussianKDEVJP<3, double, 3>, 3, double), "
+            "(GaussianKDEVJP<2, float, 4>, 2, float), "
+            "(GaussianKDEVJP<2, double, 4>, 2, double), "
+            "(GaussianKDEVJP<3, float, 4>, 3, float), "
+            "(GaussianKDEVJP<3, double, 4>, 3, double), "
+            "(GaussianKDEVJP<2, float, 5>, 2, float), "
+            "(GaussianKDEVJP<2, double, 5>, 2, double), "
+            "(GaussianKDEVJP<3, float, 5>, 3, float), "
+            "(GaussianKDEVJP<3, double, 5>, 3, double), "
+            "(GaussianKDEVJP<2, float, 6>, 2, float), "
+            "(GaussianKDEVJP<2, double, 6>, 2, double), "
+            "(GaussianKDEVJP<3, float, 6>, 3, float), "
+            "(GaussianKDEVJP<3, double, 6>, 3, double), "
+            "(GaussianKDEVJP<2, float, 7>, 2, float), "
+            "(GaussianKDEVJP<2, double, 7>, 2, double), "
+            "(GaussianKDEVJP<3, float, 7>, 3, float), "
+            "(GaussianKDEVJP<3, double, 7>, 3, double), "
+            "(GaussianKDEVJP<2, float, 8>, 2, float), "
+            "(GaussianKDEVJP<2, double, 8>, 2, double), "
+            "(GaussianKDEVJP<3, float, 8>, 3, float), "
+            "(GaussianKDEVJP<3, double, 8>, 3, double), "
+            "(GaussianKDEVJP<2, float, 9>, 2, float), "
+            "(GaussianKDEVJP<2, double, 9>, 2, double), "
+            "(GaussianKDEVJP<3, float, 9>, 3, float), "
+            "(GaussianKDEVJP<3, double, 9>, 3, double), "
+            "(GaussianKDEVJP<2, float, 10>, 2, float), "
+            "(GaussianKDEVJP<2, double, 10>, 2, double), "
+            "(GaussianKDEVJP<3, float, 10>, 3, float), "
+            "(GaussianKDEVJP<3, double, 10>, 3, double)"
         );
     }
     NeighbourReduceVJPDispatchFn instance = it->second;

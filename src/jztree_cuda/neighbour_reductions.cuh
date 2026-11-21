@@ -119,12 +119,13 @@ struct PolynomialKDEVJP {
     __device__ T finalize() const { return radius_grad; }
 };
 
-// Scalar-weight Gaussian density used in the custom-reductions guide.
-template<int dim, typename T, bool weighted>
+// Gaussian density with one independent weighted sum per field.
+template<int dim, typename T, int nfields>
 struct GaussianKDE {
     const T *fields, *query;
     T* output;
-    T radius, inv_sigma2, norm, sum;
+    static constexpr int noutputs = nfields == 0 ? 1 : nfields;
+    T radius, inv_sigma2, norm, sums[noutputs];
     bool scatter, valid;
 
     __device__ GaussianKDE(const T* params, const T* source_fields,
@@ -137,7 +138,8 @@ struct GaussianKDE {
         inv_sigma2 = (params[0]/radius)*(params[0]/radius);
         norm = dim == 2 ? params[3]/(radius*radius) : params[1]/(radius*radius*radius);
         scatter = static_cast<int>(params[2]) != 0;
-        sum = 0;
+        #pragma unroll
+        for (int d=0; d<noutputs; ++d) sums[d] = 0;
     }
 
     __device__ T weight(T r2) const {
@@ -146,21 +148,28 @@ struct GaussianKDE {
 
     __device__ void accumulate(const Vec<dim,T>& dx, T r2, int source_index) {
         if (!valid) return;
-        T value = T(1);
-        if constexpr (weighted) value = scatter ? query[0] : fields[source_index];
-        T w = weight(r2) * value;
-        if (scatter) atomicAdd(output + source_index, w);
-        else sum += w;
+        T w = weight(r2);
+        #pragma unroll
+        for (int d=0; d<noutputs; ++d) {
+            T value = T(1);
+            if constexpr (nfields > 0)
+                value = scatter ? query[d] : fields[(size_t)source_index*nfields+d];
+            if (scatter) atomicAdd(output + (size_t)source_index*noutputs+d, w*value);
+            else sums[d] += w*value;
+        }
     }
 
     __device__ void finalize() const {
-        if (!scatter) output[0] = valid ? sum : T(NAN);
+        if (!scatter) {
+            #pragma unroll
+            for (int d=0; d<noutputs; ++d) output[d] = valid ? sums[d] : T(NAN);
+        }
     }
 };
 
-// Reuse the forward weight and differentiate scalar fields and positions.
-template<int dim, typename T, bool weighted>
-struct GaussianKDEVJP : GaussianKDE<dim,T,weighted> {
+// Reuse the forward weight and differentiate fields and positions.
+template<int dim, typename T, int nfields>
+struct GaussianKDEVJP : GaussianKDE<dim,T,nfields> {
     const T* cotangent;
     T *grad_fields, *grad_query;
     T radius_grad;
@@ -168,7 +177,7 @@ struct GaussianKDEVJP : GaussianKDE<dim,T,weighted> {
     __device__ GaussianKDEVJP(const T* params, const T* source_fields,
             const T* query_fields, const T* cot, T* source_gradient,
             T* query_gradient, T rmax)
-        : GaussianKDE<dim,T,weighted>(params, source_fields, query_fields, nullptr, rmax) {
+        : GaussianKDE<dim,T,nfields>(params, source_fields, query_fields, nullptr, rmax) {
         cotangent = cot;
         grad_fields = source_gradient;
         grad_query = query_gradient;
@@ -179,12 +188,17 @@ struct GaussianKDEVJP : GaussianKDE<dim,T,weighted> {
         Vec<dim,T> grad;
         for (int d=0; d<dim; ++d) grad[d] = 0;
         if (!this->valid) return grad;
-        T cot = cotangent[this->scatter ? source_index : 0];
-        T weighted_cot = cot * this->weight(r2);
-        if constexpr (weighted) {
-            if (this->scatter) grad_query[0] += weighted_cot;
-            else atomicAdd(grad_fields + source_index, weighted_cot);
-            weighted_cot *= this->scatter ? this->query[0] : this->fields[source_index];
+        T w = this->weight(r2), weighted_cot = 0;
+        #pragma unroll
+        for (int d=0; d<this->noutputs; ++d) {
+            T cot = cotangent[this->scatter ? (size_t)source_index*this->noutputs+d : d];
+            T value = T(1);
+            if constexpr (nfields > 0) {
+                if (this->scatter) grad_query[d] += w*cot;
+                else atomicAdd(grad_fields + (size_t)source_index*nfields+d, w*cot);
+                value = this->scatter ? this->query[d] : this->fields[(size_t)source_index*nfields+d];
+            }
+            weighted_cot += w*cot*value;
         }
         radius_grad += weighted_cot * (r2*this->inv_sigma2-T(dim)) / this->radius;
         for (int d=0; d<dim; ++d) grad[d] = -weighted_cot*this->inv_sigma2*dx[d];

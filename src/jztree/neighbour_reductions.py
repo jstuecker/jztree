@@ -11,9 +11,22 @@ REDUCTIONS = [
     "PolynomialKDE<dim, T, 3>",
     "PolynomialKDE<dim, T, 4>",
     "PolynomialKDE<dim, T, 5>",
+    "PolynomialKDE<dim, T, 6>",
+    "PolynomialKDE<dim, T, 7>",
     "PolynomialKDE<dim, T, 8>",
-    "GaussianKDE<dim, T, false>",
-    "GaussianKDE<dim, T, true>",
+    "PolynomialKDE<dim, T, 9>",
+    "PolynomialKDE<dim, T, 10>",
+    "GaussianKDE<dim, T, 0>",
+    "GaussianKDE<dim, T, 1>",
+    "GaussianKDE<dim, T, 2>",
+    "GaussianKDE<dim, T, 3>",
+    "GaussianKDE<dim, T, 4>",
+    "GaussianKDE<dim, T, 5>",
+    "GaussianKDE<dim, T, 6>",
+    "GaussianKDE<dim, T, 7>",
+    "GaussianKDE<dim, T, 8>",
+    "GaussianKDE<dim, T, 9>",
+    "GaussianKDE<dim, T, 10>",
 ]
 
 VJP_REDUCTIONS = [
@@ -23,9 +36,22 @@ VJP_REDUCTIONS = [
     "PolynomialKDEVJP<dim, T, 3>",
     "PolynomialKDEVJP<dim, T, 4>",
     "PolynomialKDEVJP<dim, T, 5>",
+    "PolynomialKDEVJP<dim, T, 6>",
+    "PolynomialKDEVJP<dim, T, 7>",
     "PolynomialKDEVJP<dim, T, 8>",
-    "GaussianKDEVJP<dim, T, false>",
-    "GaussianKDEVJP<dim, T, true>",
+    "PolynomialKDEVJP<dim, T, 9>",
+    "PolynomialKDEVJP<dim, T, 10>",
+    "GaussianKDEVJP<dim, T, 0>",
+    "GaussianKDEVJP<dim, T, 1>",
+    "GaussianKDEVJP<dim, T, 2>",
+    "GaussianKDEVJP<dim, T, 3>",
+    "GaussianKDEVJP<dim, T, 4>",
+    "GaussianKDEVJP<dim, T, 5>",
+    "GaussianKDEVJP<dim, T, 6>",
+    "GaussianKDEVJP<dim, T, 7>",
+    "GaussianKDEVJP<dim, T, 8>",
+    "GaussianKDEVJP<dim, T, 9>",
+    "GaussianKDEVJP<dim, T, 10>",
 ]
 
 @config_dataclass(slots=True)
@@ -97,21 +123,17 @@ class PolynomialKDE(NeighbourReduction):
 
 @config_dataclass(slots=True)
 class GaussianKDE(NeighbourReduction):
-    """Truncated, unit-integral 2D/3D Gaussian density with optional scalar weights."""
+    """Truncated, unit-integral 2D/3D Gaussian density with optional scalar or vector weights."""
     mode: Literal['gather', 'scatter'] = static_field(default='gather')
     cutoff_sigma: float = 3.
 
     def cuda_type(self, source_shape, query_shape, k: int | None) -> str:
-        if source_shape[-1] > 1 or query_shape[-1] > 1:
-            raise ValueError('GaussianKDE accepts one scalar field per particle')
         width = (query_shape if self.mode == 'scatter' else source_shape)[-1]
-        return f"GaussianKDE<dim, T, {'true' if width else 'false'}>"
+        return f"GaussianKDE<dim, T, {width}>"
 
     def cuda_vjp_type(self, source_shape, query_shape, k: int | None) -> str | None:
         width = (query_shape if self.mode == 'scatter' else source_shape)[-1]
-        if width:
-            return "GaussianKDEVJP<dim, T, true>"
-        return "GaussianKDEVJP<dim, T, false>"
+        return f"GaussianKDEVJP<dim, T, {width}>"
 
     @property
     def output_mode(self) -> Literal['query', 'source_atomic']:

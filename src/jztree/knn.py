@@ -1001,5 +1001,5 @@ def _source_bandwidth_reduction(sources, query, weights, k, reduction, boxsize, 
                                     return_plan=True)
     params = _fixed_reduction_params(reduction.params(x.dtype, k=None))
     result = _reduce_neighbours(search, params, reduction, fields.shape, weights.shape,
-                                None, boxsize, 1, True, False)
-    return _restore_reduction_order(result, search, True, 'input')[:, 0]
+                                None, boxsize, max(1, weights.shape[1]), True, False)
+    return _restore_reduction_order(result, search, True, 'input')

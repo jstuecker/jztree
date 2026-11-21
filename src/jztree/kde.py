@@ -48,7 +48,10 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
     exclude_self=True (the default) skips only the own density contribution and
     requires query=None; distinct particles at identical coordinates still contribute.
 
-    Returns shape (Nquery,) in input order. Reverse-mode differentiation supports
+    Weights may have shape (Nsource,) or (Nsource, C), with 1 <= C <= 10.
+    Each component is summed independently using the same neighbours and bandwidth.
+    Returns shape (Nquery,) for scalar/omitted weights or (Nquery, C) for vector
+    weights, in input order. Reverse-mode differentiation supports
     positions, weights and supplied radii, including the kth-distance contribution for
     inferred bandwidths. Neighbour membership is held fixed. Kernel parameter gradients
     (cutoff_sigma) and forward-mode differentiation are unsupported for now.
@@ -66,12 +69,19 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
     if kernel not in ('tophat', 'linear', 'quadratic', 'cubic_spline', 'gaussian'):
         raise ValueError(f'Unknown KDE kernel: {kernel}')
     pos = get_pos(sources)
+    scalar_output = weights is None or jnp.ndim(weights) == 1
     fields = None
     if weights is not None:
         weights = jnp.asarray(weights, dtype=pos.dtype)
-        if weights.shape != (len(pos),):
-            raise ValueError('weights must have shape (Nsource,)')
-        fields = weights[:, None]
+        if weights.ndim not in (1, 2) or weights.shape[0] != len(pos):
+            raise ValueError('weights must have shape (Nsource,) or (Nsource, C)')
+        if weights.ndim == 2 and not 1 <= weights.shape[1] <= 10:
+            raise ValueError('Vector weights require 1–10 components')
+        fields = weights[:, None] if scalar_output else weights
+
+    def output(result):
+        return result[:, 0] if scalar_output else result
+
     inferred = isinstance(bandwidth, KNNBandwidth)
     cfg = (KNNConfig() if inferred else QueryBallConfig()) if cfg is None else cfg
     # A scalar support radius defines the same estimator in either direction.
@@ -81,18 +91,18 @@ def kde(sources: jax.Array | Pos, bandwidth: float | jax.Array | KNNBandwidth,
                  else PolynomialKDE(mode=mode, kernel=kernel))
 
     if inferred and (query is None or not scatter):
-        return _neighbour_reduction(sources, bandwidth.k, reduction,
+        return output(_neighbour_reduction(sources, bandwidth.k, reduction,
             None if scatter else fields, fields if scatter else None,
-            boxsize, None, query, 'input', cfg, exclude_self=exclude_self)[:, 0]
+            boxsize, None, query, 'input', cfg, exclude_self=exclude_self))
 
     if inferred:
-        return _source_bandwidth_reduction(sources, query, fields, bandwidth.k, reduction, boxsize, cfg)
+        return output(_source_bandwidth_reduction(sources, query, fields, bandwidth.k, reduction, boxsize, cfg))
     radius = bandwidth
     if scatter:
         # Search roles are reversed: original sources own the radii and scatter their
         # weights to the original query points. Restoration follows the receiving set.
-        return _neighbour_reduction(sources if query is None else query, None, reduction,
+        return output(_neighbour_reduction(sources if query is None else query, None, reduction,
             None, fields, boxsize, None, None if query is None else sources, 'input', cfg,
-            radius=radius, exclude_self=exclude_self)[:, 0]
-    return _neighbour_reduction(sources, None, reduction, fields, None, boxsize, None,
-        query, 'input', cfg, radius=radius, exclude_self=exclude_self)[:, 0]
+            radius=radius, exclude_self=exclude_self))
+    return output(_neighbour_reduction(sources, None, reduction, fields, None, boxsize, None,
+        query, 'input', cfg, radius=radius, exclude_self=exclude_self))

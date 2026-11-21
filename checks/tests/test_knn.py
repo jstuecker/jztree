@@ -558,3 +558,35 @@ def test_kde_gradients(owner, bandwidth_kind, self_query, dim, exclude_self):
         expected = jax.jit(jax.grad(lambda *a: loss(*a, reference=True), argnums=(0, 1, 2, 3)))(*args)
         for a, b in zip(actual, expected):
             np.testing.assert_allclose(a, b, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.skip_in_quick
+@pytest.mark.parametrize('owner,kernel,width', [
+    ('query', 'gaussian', 3), ('source', 'cubic_spline', 10),
+    ('source', 'gaussian', 3), ('query', 'cubic_spline', 1),
+])
+def test_kde_vector_weights(owner, kernel, width):
+    """Shared vector reductions agree with independent scalar calls, including VJPs."""
+    from jztree.kde import kde, KNNBandwidth
+    with jax.enable_x64():
+        x = get_pos(N=61, dtype=jnp.float64)[:, :2]
+        q = get_pos(N=19, seed=4, dtype=jnp.float64)[:, :2]
+        w = jnp.linspace(-.5, 1.5, len(x)*width).reshape(len(x), width)
+        h = jnp.linspace(.3, .5, len(q))
+        factor = jnp.linspace(.7, 1.3, len(q)*width).reshape(len(q), width)
+
+        def evaluate(x, q, w, h, scalar=False):
+            # Exercise supplied-radius gather and source-owned two-walk kNN scatter.
+            bandwidth = h if owner == 'query' else KNNBandwidth(k=12)
+            def run(weights):
+                return kde(x, bandwidth, weights=weights, query=q,
+                           bandwidth_at=owner, kernel=kernel, exclude_self=False)
+            out = jnp.stack([run(w[:, c]) for c in range(width)], axis=-1) if scalar else run(w)
+            return jnp.sum(out*factor), out
+
+        args = (x, q, w, h)
+        actual = jax.jit(jax.value_and_grad(evaluate, argnums=(0, 1, 2, 3), has_aux=True))(*args)
+        expected = jax.jit(jax.value_and_grad(
+            lambda *a: evaluate(*a, scalar=True), argnums=(0, 1, 2, 3), has_aux=True))(*args)
+        for a, b in zip(jax.tree.leaves(actual), jax.tree.leaves(expected)):
+            np.testing.assert_allclose(a, b, rtol=2e-5, atol=2e-6)

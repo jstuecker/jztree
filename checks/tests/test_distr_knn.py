@@ -278,7 +278,13 @@ def test_distr_kde(owner, inferred, separate, dim):
     cfg.tree.coarse_fac = 2.
     cfg.tree.stop_coarsen = 8 * jax.device_count()
     cfg.tree.alloc_fac_nodes = 8.
-    weights = .5 + part.pos[..., 0]
+    def weights_for(pos):
+        scalar = .5 + pos[..., 0]
+        if inferred and separate:
+            return jnp.stack((scalar, pos[..., 1]-.5, pos[..., 2]), axis=-1)
+        return scalar
+
+    weights = weights_for(part.pos)
     receiver = query if separate else part
     radii = .25 + .05 * receiver.pos[..., 0]
 
@@ -288,6 +294,8 @@ def test_distr_kde(owner, inferred, separate, dim):
                   query=q if separate else None, bandwidth_at=owner,
                   kernel='gaussian', boxsize=1., cfg=cfg, exclude_self=not separate)
         valid = jnp.arange(len(out)) < (ny if separate else nx)
+        if out.ndim == 2:
+            valid = valid[:, None]
         value = jnp.sum(jnp.where(valid, out, 0))
         if in_shard_map_context():
             value = jax.lax.psum(value, get_rank_info()[2])
@@ -300,7 +308,7 @@ def test_distr_kde(owner, inferred, separate, dim):
     flatp, flatq = squeeze_particles(part), squeeze_particles(query)
     flatr = flatq if separate else flatp
     (ref_value, ref_output), ref_gradients = jax.jit(evaluate)(
-        flatp.pos, flatq.pos, .5+flatp.pos[:, 0], .25+.05*flatr.pos[:, 0], flatp.num, flatq.num)
+        flatp.pos, flatq.pos, weights_for(flatp.pos), .25+.05*flatr.pos[:, 0], flatp.num, flatq.num)
 
     def valid_values(array, particles):
         return _fetch(squeeze_any(array, array.shape[1], particles.num, particles.num_total))

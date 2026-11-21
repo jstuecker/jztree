@@ -4,6 +4,10 @@
 
 ### Features and performance
 
+* Support scalar or 1–10 component vector weights in KDE, with shared neighbour
+  searches and position/weight/radius gradients for polynomial and Gaussian kernels.
+  Rebuild the CUDA backend for the expanded reduction specializations.
+
 * Add `jztree.kde.kde` for weighted 3D KDEs at self or separate query points,
   with source/query-owned scalar, array or kNN support radii and normalized
   polynomial/spline/Gaussian kernels. Includes position, weight and radius VJPs

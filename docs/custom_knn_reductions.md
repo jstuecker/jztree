@@ -19,8 +19,10 @@ Here we estimate **density** from `k=128` neighbours using a truncated Gaussian.
 Each particle can carry a scalar weight, such as its mass. Omitting weights
 means one per particle and gives a number-density estimate.
 We first write a JAX reference, then the CUDA kernel, and finally its Python
-interface. The example is included as `GaussianKDE`; the more general
-`PolynomialKDE` remains available for weighted, multi-field sums.
+interface.
+The built-in `PolynomialKDE` and `GaussianKDE` support 1–10 input fields.
+This guide keeps the CUDA example scalar for clarity; its template values 0 and 1
+match the unweighted and scalar specializations of the built-in implementation.
 Calculating gradients requires an additional, optional VJP kernel, introduced
 at the end.
 
@@ -196,7 +198,7 @@ class GaussianKDE(NeighbourReduction):
         if source_shape[-1] > 1 or query_shape[-1] > 1:
             raise ValueError('GaussianKDE accepts one scalar field per particle')
         width = (query_shape if self.mode == 'scatter' else source_shape)[-1]
-        return f"GaussianKDE<dim, T, {'true' if width else 'false'}>"
+        return f"GaussianKDE<dim, T, {width}>"
 
     @property
     def output_mode(self) -> Literal['query', 'source_atomic']:
@@ -253,8 +255,8 @@ Python module:
 
 ```python
 # Append to REDUCTIONS; retain the existing entries:
-"GaussianKDE<dim, T, false>",
-"GaussianKDE<dim, T, true>",
+"GaussianKDE<dim, T, 0>",
+"GaussianKDE<dim, T, 1>",
 ```
 
 The generator reads this list without importing JAX. Python selects the list
@@ -465,8 +467,8 @@ either mode, so there is no single reversed output mode for the whole VJP.
 Append these two entries to the literal `VJP_REDUCTIONS` list:
 
 ```python
-"GaussianKDEVJP<dim, T, false>",
-"GaussianKDEVJP<dim, T, true>",
+"GaussianKDEVJP<dim, T, 0>",
+"GaussianKDEVJP<dim, T, 1>",
 ```
 
 Then add this method to the same Python config, regenerate the bindings, and rebuild:
@@ -475,8 +477,8 @@ Then add this method to the same Python config, regenerate the bindings, and reb
 def cuda_vjp_type(self, source_shape, query_shape, k: int | None) -> str | None:
     width = (query_shape if self.mode == 'scatter' else source_shape)[-1]
     if width:
-        return "GaussianKDEVJP<dim, T, true>"
-    return "GaussianKDEVJP<dim, T, false>"
+        return "GaussianKDEVJP<dim, T, 1>"
+    return "GaussianKDEVJP<dim, T, 0>"
 ```
 
 Both registrations and the method are already present in the included example.

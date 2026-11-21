@@ -111,6 +111,22 @@ Both ``KNNConfig`` and ``QueryBallConfig`` can supply execution settings. Their
 ``alloc_fac_neighbours`` field only applies to packed ``query_ball`` output:
 it defaults to ``None`` for kNN and to 64 for query-ball. Reductions ignore it.
 
+Vector weights
+~~~~~~~~~~~~~~
+
+Weights may have shape ``(N, C)`` for 1–10 components. Each component is summed
+independently, sharing the neighbour search and bandwidths. The result has shape
+``(Nquery, C)``; scalar weights ``(N,)`` still give a one-dimensional result.
+Position and weight gradients are supported for both forms.
+
+.. code-block:: python
+
+    # Density and two momentum-density components in one search.
+    weights = jnp.column_stack((mass, mass * velocity[:, 0], mass * velocity[:, 1]))
+    fields = jz.kde.kde.jit(pos, KNNBandwidth(k=32), weights=weights)
+    density = fields[:, 0]
+    mean_velocity = fields[:, 1:] / density[:, None]
+
 .. automodule:: jztree.kde
    :members: kde, KNNBandwidth
    :member-order: bysource
