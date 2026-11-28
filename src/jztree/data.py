@@ -616,6 +616,10 @@ class FofCatalogue:
             :math:`\\sqrt{\\langle (\\mathbf{x} - \\mathbf{x}_0)^2 \\rangle}`.
         scale_factor: For light-cone data: scale factor of light-cone crossing.
         v_rad: For light-cone data: radial (line of sight) velocity
+        vel_disp: One-dimensional velocity dispersion
+            :math:`\\sqrt{\\langle (\\mathbf{v} - \\mathbf{v}_0)^2 \\rangle / 3}`.
+        v_rad_disp: For light-cone data: dispersion of the radial velocity
+            :math:`\\sqrt{\\langle (v_r - \\bar v_r)^2 \\rangle}`.
         offset_rank: Provided for squeezed catalogues to indicate origin rank.
     """
     ngroups: jax.Array
@@ -627,6 +631,8 @@ class FofCatalogue:
     com_inertia_radius: jax.Array | None = None
     scale_factor: jax.Array | None = None
     v_rad: jax.Array | None = None
+    vel_disp: jax.Array | None = None
+    v_rad_disp: jax.Array | None = None
     offset_rank: jax.Array | None = None # Only provided for squeezed catalogues
 
     def flatten(self):
