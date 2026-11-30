@@ -1,11 +1,22 @@
-# Custom kNN reductions
+# Custom reductions
 
-Many applications of kNN need reductions over neighbours: kernel density
+Many applications of kNN and radius searches need reductions over neighbours: kernel density
 estimates, smoothed particle hydrodynamics, or neighbourhood aggregation in
 graph message-passing algorithms.
 Outputting full neighbour lists requires a lot of memory. In multi-GPU setups,
 communicating neighbour data can also dominate runtime. Accumulating while
 visiting neighbours avoids storing their full lists in device memory.
+
+For density estimation, start with the [KDE user guide](kde.md): the built-in
+interface requires no CUDA programming. Built-in reduction configurations can
+also be passed directly to `knn_reduction` or `query_ball_reduction` without
+adding backend code. See the [radius-query API](radius-queries-api) for an
+example using `GaussianKDE`.
+
+Implementing a new custom reduction uses the lower-level interface described
+below. This can notably reduce memory usage when an application needs only
+accumulated values, rather than all neighbour indices and distances; it does
+not guarantee a runtime speedup.
 
 For this, **jz-tree** offers a lower-level CUDA interface. It requires a source
 installation: you add a CUDA class, describe it in Python, and rebuild the
@@ -238,7 +249,7 @@ since a density with zero smoothing radius is undefined. It defaults to `False`.
 is a runtime value; `mode` is a static configuration choice. Both the type
 selector and parameter method receive `k`: another implementation can specialize
 its CUDA type on `k`, or pack it for runtime branching. This example needs neither.
-A future radius-only operation could pass `None`.
+Radius searches pass `None`.
 
 For reductions that consume fields, `source_fields` and `query_fields` are
 optional independent arrays with shapes `(N_source, D_source)` and
@@ -310,6 +321,23 @@ Distributed calls use `.smap(mesh, jit=True)` as in the
 returned to their owners and added there. Floating-point atomic addition order
 can vary, so small differences between runs are expected. The measurements
 below are local and do not establish distributed performance for this example.
+
+## Use the same reduction with radius queries
+
+`query_ball_reduction` uses a supplied scalar or per-query radius instead of
+selecting k neighbours. The same reduction configuration and optional VJP apply:
+
+```python
+density = jz.knn.query_ball_reduction.jit(
+    pos, radius=0.1, reduction_type=GaussianKDE(mode="gather"),
+)
+```
+
+Radii belong to queries. Gather returns one row per query; scatter accumulates
+at sources. There is no packed neighbour-output allocation. A custom reduction's
+`cuda_type`, `cuda_vjp_type` and `params` methods must accept `k=None` for radius
+queries. See the [API reference](radius-queries-api) for gradients, fields and
+distributed layouts.
 
 ## Compare memory and runtime
 

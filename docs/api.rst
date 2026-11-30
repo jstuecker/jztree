@@ -75,8 +75,13 @@ tree hierarchy and for defining interaction lists.
       zsort, search_sorted_z, zsort_and_tree, zsort_and_tree_multi_type
    :member-order: bysource
 
+.. _kde-api:
+
 jztree.kde
 ----------
+
+The KDE interface is experimental and may change in future versions. See the
+:doc:`KDE user guide <kde>` for examples and bandwidth choices.
 
 ``jz.kde.kde`` estimates density at the sources or at separate query points.
 Mathematical choices are explicit arguments; ``cfg`` only controls execution::
@@ -99,8 +104,8 @@ By default, ``exclude_self=True`` removes each particle's own contribution when
 counts toward ``KNNBandwidth(k)``. Pass ``exclude_self=False`` to include self or
 when supplying explicit query points, for which no identity mapping is available.
 
-Outputs have shape ``(Nquery,)`` in input order. Weights are scalar per source and
-default to one; divide them by their sum if a probability density is desired.
+Scalar or omitted weights give shape ``(Nquery,)`` in input order; vector weights
+give ``(Nquery, C)`` as described below. Weights default to one; divide them by their sum if a probability density is desired.
 
 Reverse-mode gradients include positions, weights and bandwidths. The inferred
 kth-distance gradient is included, with neighbour selection held fixed. Kernels
@@ -146,6 +151,8 @@ recompute differentiable distances.
 For accumulating neighbour contributions directly in CUDA without returning
 full neighbour lists, see :doc:`custom_knn_reductions` in the developer guides.
 The tutorial also explains how to supply a VJP for automatic differentiation.
+
+.. _radius-queries-api:
 
 Radius queries
 ~~~~~~~~~~~~~~

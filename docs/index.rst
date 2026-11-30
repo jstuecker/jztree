@@ -24,10 +24,11 @@ What's new in version 1.2
 Version 1.2 brings the following changes compared with 1.1; see the
 :doc:`changelog <changelog>` for details.
 
-* **New search and density tools:** ``query_ball`` finds all neighbours within a
-  supplied radius; KDE estimates weighted densities with fixed or adaptive bandwidths;
-  the reduction interface accumulates neighbour contributions without storing full
-  neighbour lists, with support for gradients.
+* **New search and density tools:** :ref:`query_ball <radius-queries-quickstart>` finds all neighbours
+  within a supplied radius; :doc:`KDE <kde>` estimates weighted densities with fixed
+  or adaptive bandwidths; the :doc:`custom reductions interface <custom_knn_reductions>`
+  accumulates neighbour contributions without storing full neighbour lists, which
+  can notably reduce memory usage for certain applications, with support for gradients.
 * **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells,
   improving speed in most cases and making searches less prone to edge cases. Custom
   tree walks can use these bounds too. Tree regularization stays on by default for
@@ -58,6 +59,7 @@ Related projects
 
    installation.md
    quickstart.md
+   kde.md
    error_handling.md
    multi_gpu_guide.md
    known_issues.md

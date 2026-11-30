@@ -2,10 +2,11 @@
 
 ## Version 1.2.0 (unreleased)
 
-* **New search and density tools:** `query_ball` finds all neighbours within a
-  supplied radius; KDE estimates weighted densities with fixed or adaptive bandwidths;
-  the reduction interface accumulates neighbour contributions without storing full
-  neighbour lists, with support for gradients.
+* **New search and density tools:** [`query_ball`](quickstart.md#radius-queries-quickstart) finds all
+  neighbours within a supplied radius; [KDE](kde.md) estimates weighted densities
+  with fixed or adaptive bandwidths; the [custom reductions interface](custom_knn_reductions.md)
+  accumulates neighbour contributions without storing full neighbour lists, which
+  can notably reduce memory usage for certain applications, with support for gradients.
 * **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells,
   improving speed in most cases and making searches less prone to edge cases. Custom
   tree walks can use these bounds too. Tree regularization stays on by default for

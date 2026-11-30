@@ -43,10 +43,52 @@ print(inn[0])
 
 That's it already! The code has calculated the radii and the indices of the nearest neighbours of every particle.
 
-As usual in **jax**, it is important to just-in-time (jit) compile functions to get good performance. Functions in **jz-tree** never use a @jax.jit decorator, to make it easier to debug them. However, for convenience we have added a .jit attribute that provides a jitted instance. E.g. if you check the **jztree.knn** module, just after the knn function you will find something like this:
+(radius-queries-quickstart)=
+## Neighbours within a radius
+
+`query_ball` finds all sources within a scalar or per-query radius. For a small
+example using subsets of the positions above:
+
 ```python
-knn.jit = jax.jit(knn, static_argnames=("k", "boxsize", "result", "reduce_func", "output_order"))
+sources = pos[:10000]
+queries = posq[:1000]
+neighbours = jz.knn.query_ball.jit(sources, radius=0.05, part_query=queries)
+
+# Extract the first query's source indices outside jit.
+start, stop = int(neighbours.offsets[0]), int(neighbours.offsets[1])
+ids = neighbours.indices[start:stop]
 ```
+
+Results include neighbours on the boundary and are not sorted by distance.
+The packed output has a fixed capacity; insufficient capacity raises an error
+rather than truncating a query. See the [API reference](radius-queries-api)
+for offsets, masks, capacity settings and use inside JIT.
+
+If your application only needs to accumulate neighbour contributions,
+[custom reductions](custom_knn_reductions.md) can notably reduce memory usage
+by avoiding full neighbour-list outputs, for both kNN and radius queries.
+
+## Kernel density estimation
+
+The experimental [KDE interface](kde.md) provides built-in density estimates
+without full neighbour lists:
+
+```python
+from jztree.kde import KNNBandwidth
+
+rho = jz.kde.kde.jit(pos[:10000], bandwidth=KNNBandwidth(k=64))
+```
+
+This returns number density at each source, excluding its own contribution by
+default. The [KDE guide](kde.md) explains weights, bandwidth ownership, separate
+query points and gradients. Its interface may change in future versions.
+
+## Compilation and timing
+
+As usual in **JAX**, compile functions to get good performance. The `.jit` helper
+compiles each entry point with its required static arguments. Use the ordinary
+function when composing a larger JAX calculation.
+
 Of course you may instead use your own **jax.jit**, for example:
 
 
