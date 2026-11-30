@@ -21,24 +21,24 @@ For additional details, also consider:
 What's new in version 1.2
 -------------------------
 
-Version 1.2 of **jz-tree** is out now and brings some important changes. These are the main
-ones; see the :doc:`changelog <changelog>` for all details.
+Version 1.2 brings the following changes compared with 1.1; see the
+:doc:`changelog <changelog>` for details.
 
-* **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells, which
-  is faster in most cases and less prone to edge cases. If you build custom tree walks on
-  **jz-tree**, we recommend using the node bounding boxes as well. Tree regularization stays
-  on by default for kNN, where it still helps strongly concentrated distributions.
-* **Error handling:** runtime and allocation errors now raise Python exceptions that you can
-  catch, on single and multiple GPUs (all ranks raise the same error). Too small allocations
-  can be fixed automatically with ``jz.apply_fix`` and ``jz.run_with_fixes``; see
-  :doc:`error_handling`.
-* **Interface changes:** shard-map arguments are keyword-only, and configs distinguish static
-  compilation choices from runtime values; use the supplied ``.jit`` / ``.smap`` helpers
-  instead of relying on hashing whole configs. kNN can return only the requested outputs.
-* **Bug fixes:** in a niche multi-GPU case (many ranks requesting particles from the same
-  rank, e.g. a Gaussian distribution on 8 GPUs with little padding), version 1.1 could
-  silently return wrong FoF groups; this now raises an allocation error. kNN with separate
-  query points could return wrong neighbours due to a leaf-detection bug, now fixed.
+* **New search and density tools:** ``query_ball`` finds all neighbours within a
+  supplied radius; KDE estimates weighted densities with fixed or adaptive bandwidths;
+  the reduction interface accumulates neighbour contributions without storing full
+  neighbour lists, with support for gradients.
+* **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells,
+  improving speed in most cases and making searches less prone to edge cases. Custom
+  tree walks can use these bounds too. Tree regularization stays on by default for
+  kNN, where it still helps strongly concentrated distributions.
+* **Error handling:** runtime and allocation errors now raise catchable Python
+  exceptions on single and multiple GPUs, with all ranks raising the same error.
+  ``jz.apply_fix`` and ``jz.run_with_fixes`` can increase insufficient allocations
+  automatically.
+* **Bug fixes:** fix cases in version 1.1 that could silently return wrong FoF groups
+  when many ranks requested particles from the same rank, or wrong kNN neighbours
+  when using separate query points.
 
 Related projects
 ----------------

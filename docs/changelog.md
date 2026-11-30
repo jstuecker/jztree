@@ -2,117 +2,88 @@
 
 ## Version 1.2.0 (unreleased)
 
-### Features and performance
+* **New search and density tools:** `query_ball` finds all neighbours within a
+  supplied radius; KDE estimates weighted densities with fixed or adaptive bandwidths;
+  the reduction interface accumulates neighbour contributions without storing full
+  neighbour lists, with support for gradients.
+* **Bounding boxes:** tree nodes now use fitted bounding boxes instead of Morton cells,
+  improving speed in most cases and making searches less prone to edge cases. Custom
+  tree walks can use these bounds too. Tree regularization stays on by default for
+  kNN, where it still helps strongly concentrated distributions.
+* **Error handling:** runtime and allocation errors now raise catchable Python
+  exceptions on single and multiple GPUs, with all ranks raising the same error.
+  `jz.apply_fix` and `jz.run_with_fixes` can increase insufficient allocations
+  automatically.
+* **Bug fixes:** fix cases in version 1.1 that could silently return wrong FoF groups
+  when many ranks requested particles from the same rank, or wrong kNN neighbours
+  when using separate query points.
 
-* Support scalar or 1–10 component vector weights in KDE, with shared neighbour
-  searches and position/weight/radius gradients for polynomial and Gaussian kernels.
-  Rebuild the CUDA backend for the expanded reduction specializations.
+### New capabilities
 
-* Add `jztree.kde.kde` for weighted 3D KDEs at self or separate query points,
-  with source/query-owned scalar, array or kNN support radii and normalized
-  polynomial/spline/Gaussian kernels. Includes position, weight and radius VJPs
-  without full neighbour-list outputs. Add differentiable kth-only `drmax` output.
-* Support 2D KDE kernels and gradients. KDE excludes self contributions by default
-  (`exclude_self=True`, requiring `query=None`), without changing bandwidth selection
-  or excluding distinct coincident particles. Explicit query points require
-  `exclude_self=False`. Rebuild the CUDA backend for the updated reduction bindings.
-* Reuse one combined tree and sorting/ownership maps for source-owned kNN KDE
-  evaluated at separate output points. Bandwidths stay in tree order between walks.
-* Preserve both domain endpoints on coarse tree planes even when a plane can
-  hold every particle in one node; fixes empty searches for small combined trees.
-* Share search allocation settings between `KNNConfig` and `QueryBallConfig`;
-  packed-output capacity is optional for kNN and ignored by reductions.
+* **Radius queries:** `query_ball` accepts a scalar or per-query radius and returns
+  packed neighbour indices and offsets, including neighbours on the boundary.
+  `QueryBallConfig.alloc_fac_neighbours` controls output capacity; insufficient
+  capacity raises a fixable error instead of truncating the results.
+* **Kernel density estimation:** `jztree.kde.kde` supports 2D and 3D, self or separate
+  query points, source- or query-owned fixed/adaptive support radii, and normalized
+  polynomial, spline and truncated Gaussian kernels. Weights can be scalar or have
+  1–10 components. Reverse-mode gradients cover positions, weights and bandwidths.
+  Self contributions are excluded by default, but self still counts toward the
+  adaptive bandwidth's neighbour count; explicit query points require
+  `exclude_self=False`.
+* **Neighbour reductions:** `knn_reduction` and `query_ball_reduction` accumulate
+  directly in CUDA without full neighbour-list outputs. They support gather/scatter
+  operations and custom reductions with optional reverse-mode derivatives.
+* **Compact kNN outputs:** allocate only the requested outputs, including just the
+  kth-neighbour radius/index (`rmax`, `imax`, `rmax_imax`) or differentiable kth
+  distance (`drmax`). The default output is unchanged.
 
-* Apply varying-axis conversions per pytree leaf, preserving tuples and nested
-  containers with mixed varying states. Fixes the distributed FoF tuple call to
-  `pcast_like`; accept a single axis name as well as an iterable of names.
+### Upgrading from 1.1
 
-* Make `pcast_vma` and `pcast_like` safe for already-varying inputs by marking
-  only missing axes. Preserve any additional varying axes; fixes distributed
-  sorting on JAX 0.8.1 and shared helper calls used by jz-fmm.
+* Upgrade the Python package and CUDA backend together. Source installations need
+  a rebuild for the new bindings.
+* Existing calls through `.jit(...)` and `.smap(mesh, jit=True)(...)` keep the same
+  usage. If you construct your own JIT wrappers, configurations now distinguish
+  static compilation choices from runtime values; do not mark the whole config
+  static or rely on hashing it.
+* Multi-GPU kNN and FoF now allocate communication buffers separately from the
+  local tree. Use `alloc_fac_comm_nodes` (default 1.5) and
+  `alloc_fac_comm_particles` (default 1.25) for received nodes and particles;
+  `cfg.tree.alloc_fac_nodes` controls the local tree. The kNN defaults are now
+  `cfg.tree.alloc_fac_nodes=1.1` and `alloc_fac_ilist=200`. Previously tuned
+  allocations may need adjusting; failed checks identify the setting to increase.
+* Allocation failures now raise catchable errors instead of allowing buffer
+  overflows or leaving peer ranks waiting. Use `jz.apply_fix` or
+  `jz.run_with_fixes` to grow configuration-controlled buffers. Input padding
+  normally remains the caller's responsibility; setting `cfg.extra_pad_fac`
+  enables automatic internal padding, at the cost of an extra particle copy.
+  See the [error handling guide](error_handling.md).
+* Tree regularization remains enabled by default for kNN and disabled for FoF.
+  Bounding boxes do not eliminate its benefit for concentrated distributions.
+  To disable it explicitly, set `cfg.tree.regularization = None`.
+* Opt-in JAX GPU communication workarounds are available for affected distributed
+  runs; apply them before backend initialization. See
+  [known issues](known_issues.md).
+* Source builds now target the native GPU by default and respect explicit CUDA
+  architecture settings. Non-editable wheels now include `jztree_utils`.
 
-* Add `query_ball` with per-query radii, packed indices/offsets and inclusive
-  boundary handling, configured by `QueryBallConfig`. Too little neighbour-list
-  capacity (`alloc_fac_neighbours`) raises a fixable error. Add
-  `query_ball_reduction` for gather/scatter reductions without neighbour lists,
-  including gradients of supplied radii, positions and fields.
-* Fix kNN for inputs that fit into a single leaf (the node allocation was too
-  small for one node per plane).
+### Correctness fixes
 
-* Add custom CUDA neighbour reductions through `knn_reduction`, avoiding full
-  neighbour-list output arrays. Includes normalized gather/scatter kernel density
-  estimates, independent source/query fields and implicit unit weights. Includes
-  a truncated Gaussian density example with optional scalar weights, their
-  gradients, an adaptive-radius VJP and
-  a step-by-step CUDA implementation guide.
-* Support optional custom CUDA VJPs for position and field gradients, including
-  derivatives through the kth-neighbour radius. Reductions without a VJP report
-  an error when differentiated. See [Custom kNN reductions](custom_knn_reductions.md)
-  for the implementation and build guide.
-
-* Use fitted bounding boxes instead of Morton-node bounds, improving speed in
-  most cases and making tree searches less prone to edge cases.
-* Keep tree regularization on by default in kNN (it is off for FoF). Without it, strongly
-  clustered distributions (Gaussian, haloes, cuspy cores) need several times more node and
-  interaction-list space on multiple GPUs; on 2x4 GPUs, regularization reduced the extra node
-  allocation a Gaussian needed from ~4.3x to ~1.4x. Switch it off with
-  `cfg.tree.regularization = None`.
-* Split communication buffers from local geometry allocations in multi-GPU kNN and FoF:
-  `alloc_fac_nodes` only has to fit the local tree, while the new `alloc_fac_comm_nodes` (1.5) and
-  `alloc_fac_comm_particles` (1.25) set the extra capacity (multiples of the local node and
-  particle array sizes) for the nodes and particles received from other ranks, as in jzfmm.
-  The default kNN `alloc_fac_nodes` is now 1.1 (as for FoF, which uses the same tree
-  parameters) and `alloc_fac_ilist` 200. Extreme distributions (strong central cusps, clumps) or
-  large k (>~64) may need larger factors; failed checks name the factor to increase.
-* Allocate only requested kNN outputs. Request all radii, all indices, or only
-  the kth neighbour using `rmax`, `imax`, or `rmax_imax`; the default is unchanged.
-* Provide consistent JIT and shard-map compilation helpers, keyword-only
-  shard-map arguments, isolated configuration defaults and readable `cfg.print()` output.
-* Use local sorting and tree construction for single-device shard maps.
-* Runtime checks (e.g. too small allocations) stop jitted computations before anything
-  overflows and raise a catchable `RuntimeError` with the trace-time call chain and the
-  values involved. `jz.apply_fix(cfg, error)` and `jz.run_with_fixes` increase the
-  responsible configuration value automatically; `jz.check_info(error).suggest_fixes()`
-  returns the required increases for values passed outside of a config. Under multi-GPU every
-  rank raises the same error instead of the other ranks waiting in the next collective.
-  `JZ_SKIP_CHECKS=1` removes the checks. See the new error handling guide.
-* `KNNConfig.extra_pad_fac` and `FofConfig.extra_pad_fac` pad multi-GPU inputs internally
-  (off by default), which `jz.apply_fix` increases if the padding is too small. This costs a
-  copy of the particles, so padding the inputs in advance remains preferable for large runs.
-* Split the kNN and FoF node-node kernels into counting and inserting, with the prefix sum
-  in JAX. They no longer need scratch space in the interaction list, and too small
-  interaction lists are always detected before a kernel could overflow them.
-* Allocate the exact scratch size of the z-order sort, queried from CUB at trace time
-  (about 6% less sort scratch memory).
-
-### Fixes and compatibility
-
-* Fix silently wrong multi-GPU results (seen in FoF, possible in kNN) in a niche case that also
-  affects version 1.1: if many ranks request particles or nodes from the same rank, it may need
-  to send more of them than its padded arrays can hold. The surplus was silently replaced by
-  copies of another particle, which could merge isolated particles into groups (e.g. a Gaussian
-  distribution on 8 GPUs with little padding). This now raises an allocation error whose fix is
-  more padding (`alloc_fac_comm_particles` for the received particles, `alloc_fac_comm_nodes` for nodes).
-* Fix leaf detection for trees with several particle types (kNN with separate query
-  points): the leaf-boundary kernel miscounted the particles of each type, which created
-  unnecessary leaf splits and, in other cases, leaves above `max_leaf_size`. The hierarchy
-  now also keeps every detected leaf boundary. Previously a leaf pair that merged to exactly
-  the maximum size could be dropped, removing a leaf from all interaction lists and returning
-  wrong neighbours. Regularization had hidden this.
-* Fix periodic differentiable kNN distances while keeping neighbour selection fixed.
+* Fix silently wrong multi-GPU results when too many particles or nodes are
+  requested from one rank. Insufficient communication capacity now raises an
+  allocation error rather than substituting particle data.
+* Fix missing or incorrectly sized leaves in trees with separate source/query
+  populations, which could return wrong neighbours. Also fix searches on small
+  trees, including inputs that fit into a single leaf.
+* Fix multi-pass kNN tie handling and periodic differentiable neighbour distances.
+  Differentiation continues to hold neighbour selection fixed.
 * Preserve FoF links involving wide source nodes and handle coincident particles
-  with index-based topology tie-breaking.
-* Preserve the input dtype in FoF catalogue accumulation; large float32 groups
-  can show summation-order differences between device partitions.
-* Support explicit multi-slice device meshes in the DISCO-DJ particle helper.
-* Include `jztree_utils` in non-editable wheels.
-* Add opt-in JAX GPU communication workarounds, applied before backend initialization.
-* Respect explicit CUDA architecture settings and use the native GPU by default.
-* Update cosmological checks to DISCO-DJ's functional API and preserve distributed
-  particle counts and padding.
-
-Configuration fields now distinguish static compilation choices from runtime
-values. Use the supplied compilation helpers; do not rely on whole-config hashing.
+  correctly when constructing the tree.
+* Preserve the input dtype in FoF catalogue accumulation. Large float32 groups
+  can still show summation-order differences between device partitions.
+* Fix distributed varying-axis handling, including already-varying arrays and
+  mixed pytrees, and support explicit multi-slice meshes in the DISCO-DJ particle
+  helper.
 
 ### Performance comparison
 
