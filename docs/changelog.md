@@ -1,6 +1,6 @@
 # Changelog
 
-## Version 1.2.0 (unreleased)
+## Version 1.2.0
 
 * **New search and density tools:** [`query_ball`](quickstart.md#radius-queries-quickstart) finds all
   neighbours within a supplied radius; [KDE](kde.md) estimates weighted densities
