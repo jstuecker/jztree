@@ -112,14 +112,8 @@ print(f"Dt1 = {t1-t0:.2f}s, Dt2 = {t2-t1:.2f}s")
     Dt1 = 1.50s, Dt2 = 0.14s
 
 
-The timings were measured on Jens's laptop on 1 December 2026 using revision
-`cf7e276`, JAX/jaxlib 0.10.1 and NumPy 2.2.6. GPU calls are synchronized
-before stopping the timer. These are individual example runs, not repeated
-benchmark averages. The SciPy and hfof timings include the host conversion
-shown in the code; the SciPy timing also includes tree construction.
-
-The first call includes JIT compilation; subsequent executions reuse the compiled
-function and are much faster.
+The first call takes extra time to compile. Subsequent calls are much faster!
+These timings are from my laptop.
 
 Let's verify by comparing to **scipy**'s KDTree (you may need to install it with `pip install scipy`)
 
