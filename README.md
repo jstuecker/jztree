@@ -4,7 +4,9 @@
 
 It includes:
 
-- Fast nearest-neighbour searches and friends-of-friends group finding.
+- Fast k-nearest-neighbour and radius searches (`query_ball`), and friends-of-friends group finding.
+- [Kernel density estimation](docs/kde.md) with fixed or adaptive bandwidths, weighted fields and gradients. The KDE interface is experimental and may change in future versions.
+- [Custom reductions](docs/custom_knn_reductions.md) over kNN or radius neighbours, which can notably reduce memory usage by avoiding full neighbour-list outputs.
 - Single- and multi-GPU execution.
 - Reusable tree construction and traversal routines for building other algorithms, such as [jz-fmm](https://jstuecker.github.io/jzfmm/).
 

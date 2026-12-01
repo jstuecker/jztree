@@ -11,7 +11,7 @@ or in multi-host multi-GPU setups (e.g. 4 nodes with 4 GPUs each with 16 tasks).
 
 However, to start with a simple interactive scenario, this guide assumes you are executing this
 interactively with a single host on a multi-GPU system. For a multi-host case, the main difference
-is that you'd need to execute `jax.distributed_initialize()` at the beginning, as we will explain later.
+is that you'd need to execute `jax.distributed.initialize()` at the beginning, as we will explain later.
 
 Let us start by importing the relevant modules and by declaring a mesh that includes all available
 GPUs:
@@ -252,6 +252,81 @@ print(part.pos[0,0], rmean[0,0])
 This calculates the average distance to the 8 nearest neighbours (excluding the particle itself). For example, you could easily use this to get a local estimate of the density.
 > The `reduce_func` needs to have `**kwargs`, because the code passes several other optional keyword arguments to this function, namely `part`, `rnn`, `inn`, and `origin`, so you could easily define more general reductions.
 
+The `reduce_func` above reduces the materialized neighbour arrays before returning
+results to their owners. For applications that can accumulate during traversal,
+[custom reductions](custom_knn_reductions.md) additionally avoid storing full
+neighbour lists and can notably reduce memory usage. The built-in KDE interface
+uses this approach.
+
+## Distributed KDE
+
+The [KDE interface](kde.md) is experimental and may change in future versions.
+The following complete example can run on one host with all its visible GPUs.
+For multiple processes, initialize JAX distributed execution first on every
+process, as described below.
+
+```python
+import jax
+import jax.numpy as jnp
+from jax.sharding import PartitionSpec as P
+import jztree as jz
+from jztree_utils import ics
+from jztree.kde import KNNBandwidth
+
+mesh = jax.make_mesh(
+    (jax.device_count(),), axis_names=("gpus",),
+    axis_types=jax.sharding.AxisType.Auto,
+)
+
+def estimate_density(cfg):
+    # Counts and padding here are per GPU; each rank generates different positions.
+    part = ics.uniform_particles(N=10000, npad=5000)
+    valid = jnp.arange(part.pos.shape[0]) < part.num
+    weights = jnp.where(valid, 1.0 / part.num_total, 0).astype(part.pos.dtype)
+
+    adaptive = jz.kde.kde(
+        part, KNNBandwidth(k=32), weights=weights, boxsize=1.0, cfg=cfg,
+    )
+    # A shared scalar can be closed over inside the mapped function.
+    fixed = jz.kde.kde(
+        part, bandwidth=0.1, weights=weights, boxsize=1.0, cfg=cfg,
+    )
+    return part, adaptive, fixed
+
+estimate_density.smap = jz.jax_ext.shard_map_constructor(
+    estimate_density, in_specs=(None,), out_specs=(P(-1), P(-1), P(-1)),
+)
+run = estimate_density.smap(mesh, jit=True)
+(part, adaptive, fixed), cfg = jz.run_with_fixes(
+    lambda cfg: run(cfg), jz.config.KNNConfig(extra_pad_fac=0.1),
+)
+jax.block_until_ready((adaptive, fixed))
+print("positions, adaptive, fixed:", part.pos.shape, adaptive.shape, fixed.shape)
+cfg.print()
+```
+
+The global arrays have a leading device axis: positions have shape
+`(ndev, capacity, dim)`, scalar weights and densities `(ndev, capacity)`, and
+vector weights `(ndev, capacity, C)`. Only the first `part.num` rows on each
+device are valid; padded rows are not density samples. Results return to input
+order. The explicit `weights` argument supplies the masses; KDE does not infer
+weights from a particle object's `mass` field.
+
+For array bandwidths, use `(ndev, source_capacity)` with `bandwidth_at="source"`
+or `(ndev, query_capacity)` with `bandwidth_at="query"`. Provide positive finite
+radii, including padded entries. Separate queries need their own padded `Pos`
+object and `exclude_self=False`. Weight arrays always follow the sources.
+
+When calling `jz.kde.kde.smap(mesh, jit=True)` directly, supply a scalar bandwidth
+as an array of shape `(ndev,)`, one scalar per device. `KNNBandwidth(k=32)` can
+be passed directly. Inside a composed map, as above, use ordinary local arrays
+and a scalar bandwidth. Configurations control execution and allocation only;
+they do not change bandwidth ownership or the kernel.
+
+The example enables internal padding so automatic recovery can also handle
+input-capacity failures. For memory-sensitive production runs, size the input
+padding in advance and use `extra_pad_fac=None`; see the allocation guide below.
+
 ## Distributed friends-of-friends
 
 Distributed friends-of-friends works similarly. For example:
@@ -316,7 +391,7 @@ Of course, for an HPC code it is advisable to use a more advanced file format li
 Generally, to execute the code with multiple hosts, all you need to add before calling any other JAX function is:
 ```python
 import jax
-jax.distributed_initialize()
+jax.distributed.initialize()
 ```
 Of course, you should use a `.py` script (rather than an `.ipynb` notebook) for your code, and with Slurm you may execute it as `srun python myscript.py`. To get good performance, it is very important that you provide a sufficient number of CPUs per task. These extra CPUs are heavily involved in communication, e.g. see [this GitHub issue](https://github.com/jax-ml/jax/discussions/34883). For the same reason, the single-host multiple-GPU case is significantly slower than the case where you provide one task per GPU. So it is recommended to only use it to interactively develop and test code.
 
@@ -341,6 +416,31 @@ Of course, the setup may vary notably, depending on your cluster.
 (padding-errors-and-internal-padding)=
 ## Padding errors and internal padding
 
+There are separate capacities for particle imbalance, local geometry and
+communication. Increasing one is not a substitute for increasing another:
+
+| Capacity | Setting | What it holds |
+| --- | --- | --- |
+| Input particles | Caller-supplied padding, or `cfg.extra_pad_fac` | Particles owned locally after redistribution |
+| Local tree | `cfg.tree.alloc_fac_nodes` | Local tree nodes |
+| Received nodes | `cfg.alloc_fac_comm_nodes` | Nodes requested from other ranks |
+| Received particles | `cfg.alloc_fac_comm_particles` | Particles requested from other ranks |
+| Node interactions | `cfg.alloc_fac_ilist` | Candidate node interactions for traversal |
+| Packed radius-query output | `cfg.alloc_fac_neighbours` | Neighbour indices returned by `query_ball` |
+
+For kNN and FoF, the local-node factor defaults to 1.1; communication-node and
+communication-particle factors default to 1.5 and 1.25. Communication capacities
+are multiples of the local node and particle array sizes, respectively. They
+are separate buffers, not percentages of extra input padding. `QueryBallConfig`
+inherits these factors. KDE and reductions do not allocate packed neighbour
+outputs, so `alloc_fac_neighbours` does not apply to them.
+
+Start with the defaults and inspect failed checks rather than increasing every
+factor. `jz.run_with_fixes` returns both the result and the adjusted configuration,
+as in the KDE example above. Reuse that configuration on subsequent calls;
+perform recovery and compilation before timing. A setting that fits uniform
+particles may be insufficient for a clustered distribution or a larger search.
+
 How much padding is needed depends on how well the particles are balanced between the ranks,
 e.g. during the domain decomposition of `jztree.tree.distr_zsort` or when ranks request
 particles from each other. If it is too little, the computation stops with an error whose
@@ -351,7 +451,7 @@ the required length per rank, and you need to pad the inputs more (e.g. with
 `jztree.data.pad_particles`).
 
 Alternatively, the top-level functions can pad their inputs internally. Set `extra_pad_fac` on
-their configuration (`KNNConfig`, `FofConfig`): `cfg.extra_pad_fac = 0.1` pads every input by
+their configuration (`KNNConfig`, `QueryBallConfig`, `FofConfig`): `cfg.extra_pad_fac = 0.1` pads every input by
 10% of its length per rank, and `jz.apply_fix` and `jz.run_with_fixes` then increase it
 automatically if the padding is too small. kNN outputs in input order keep the input length,
 while z-ordered or FoF-ordered outputs have the padded length.

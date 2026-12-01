@@ -97,13 +97,13 @@ import time
 
 @jax.jit
 def myneighbours(seed):
-    pos = jax.random.uniform(jax.random.key(0), shape=(int(1e7), 3))
+    pos = jax.random.uniform(jax.random.key(seed), shape=(int(1e7), 3))
     return jz.knn.knn(pos, k=8)
 
 t0 = time.perf_counter()
-rnn, inn = myneighbours(seed=0)
+rnn, inn = jax.block_until_ready(myneighbours(seed=0))
 t1 = time.perf_counter()
-rnn2, inn2 = myneighbours(seed=1)
+rnn2, inn2 = jax.block_until_ready(myneighbours(seed=1))
 t2 = time.perf_counter()
 
 print(f"Dt1 = {t1-t0:.2f}s, Dt2 = {t2-t1:.2f}s")
@@ -111,6 +111,9 @@ print(f"Dt1 = {t1-t0:.2f}s, Dt2 = {t2-t1:.2f}s")
 
     Dt1 = 2.86s, Dt2 = 0.22s
 
+
+The printed timings on this page are historical laptop measurements and await a refresh
+with the synchronized examples.
 
 As usual in jax, the first time we run a jitted function, it will take extra-time to compile. Subsequent executions are much faster! (Timings are from my Laptop with a mobile NVIDIA 4070.)
 
@@ -122,10 +125,10 @@ from scipy.spatial import KDTree
 import numpy as np
 
 pos = jax.random.uniform(jax.random.key(0), shape=(int(1e7), 3))
-jz.knn.knn.jit(pos, k=8) # discard compilation for profiling
+jax.block_until_ready(jz.knn.knn.jit(pos, k=8)) # warm up
 
 t0 = time.perf_counter()
-rnn, inn = jz.knn.knn.jit(pos, k=8)
+rnn, inn = jax.block_until_ready(jz.knn.knn.jit(pos, k=8))
 t1 = time.perf_counter()
 kdtree = KDTree(np.array(pos))
 rnn2, inn2 = kdtree.query(pos, k=8, workers=8)
@@ -224,10 +227,11 @@ import hfof
 pos = jax.random.uniform(jax.random.key(0), shape=(int(1e7), 3))
 mean_sep = np.cbrt(1./len(pos))
 
-jz.fof.fof_labels.jit(pos, rlink=0.7*mean_sep, boxsize=1.0) # discard jit-compilation for profiling
+jax.block_until_ready(jz.fof.fof_labels.jit(pos, rlink=0.7*mean_sep, boxsize=1.0)) # warm up
 
 t0 = time.perf_counter()
-posz, igroup = jz.fof.fof_labels.jit(pos, rlink=0.7*mean_sep, boxsize=1.0)
+posz, igroup = jax.block_until_ready(
+    jz.fof.fof_labels.jit(pos, rlink=0.7*mean_sep, boxsize=1.0))
 t1 = time.perf_counter()
 ihfof = hfof.fof(np.array(posz), 0.7*mean_sep, boxsize=1.)
 t2 = time.perf_counter()

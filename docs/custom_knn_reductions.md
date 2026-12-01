@@ -368,7 +368,9 @@ for mode in ("gather", "scatter"):
         print(f"{mode} {name}: {np.median(samples)*1000:.1f} ms {peak_memory:.1f} MiB")
 ```
 
-Example measurements for 500,000 particles, `k=128`, and unit weights:
+Historical example measurements for 500,000 particles, `k=128`, and unit weights
+(to be refreshed for the current version). Memory is the compiled executable
+peak reported by JAX, not the observed physical GPU peak:
 
 | Mode | Method | Runtime | Peak memory |
 | --- | --- | ---: | ---: |
