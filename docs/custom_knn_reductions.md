@@ -368,20 +368,23 @@ for mode in ("gather", "scatter"):
         print(f"{mode} {name}: {np.median(samples)*1000:.1f} ms {peak_memory:.1f} MiB")
 ```
 
-Historical example measurements for 500,000 particles, `k=128`, and unit weights
-(to be refreshed for the current version). Memory is the compiled executable
-peak reported by JAX, not the observed physical GPU peak:
+Measurements on Jens's laptop on 1 December 2026, using revision `cf7e276`,
+JAX/jaxlib 0.10.1 and NumPy 2.2.6, for 500,000 particles, `k=128`, and unit
+weights. Runtime is the median of eight synchronized calls after two warm-ups.
+Memory is the compiled executable peak reported by JAX, not the observed
+physical GPU peak:
 
 | Mode | Method | Runtime | Peak memory |
 | --- | --- | ---: | ---: |
-| Gather | JAX neighbours | 49.1 ms | 546.3 MiB |
-| Gather | CUDA reduction | 49.3 ms | 96.3 MiB |
-| Scatter | JAX neighbours | 52.0 ms | 546.3 MiB |
-| Scatter | CUDA reduction | 52.3 ms | 96.3 MiB |
+| Gather | JAX neighbours | 40.7 ms | 537.4 MiB |
+| Gather | CUDA reduction | 38.6 ms | 78.6 MiB |
+| Scatter | JAX neighbours | 38.3 ms | 537.4 MiB |
+| Scatter | CUDA reduction | 39.3 ms | 78.6 MiB |
 
 Runtime is almost unchanged. The main gain is the large reduction in memory:
-about **5.7 times less**, because full neighbour lists do not have to be written
-out.
+about **6.8 times smaller** (approximately **85% less**), because full neighbour
+lists do not have to be written out. Both gather and scatter outputs passed the
+tutorial's comparison against the JAX reference (`rtol=5e-5`).
 
 ## Add an optional VJP
 

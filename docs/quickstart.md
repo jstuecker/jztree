@@ -109,13 +109,17 @@ t2 = time.perf_counter()
 print(f"Dt1 = {t1-t0:.2f}s, Dt2 = {t2-t1:.2f}s")
 ```
 
-    Dt1 = 2.86s, Dt2 = 0.22s
+    Dt1 = 1.50s, Dt2 = 0.14s
 
 
-The printed timings on this page are historical laptop measurements and await a refresh
-with the synchronized examples.
+The timings were measured on Jens's laptop on 1 December 2026 using revision
+`cf7e276`, JAX/jaxlib 0.10.1 and NumPy 2.2.6. GPU calls are synchronized
+before stopping the timer. These are individual example runs, not repeated
+benchmark averages. The SciPy and hfof timings include the host conversion
+shown in the code; the SciPy timing also includes tree construction.
 
-As usual in jax, the first time we run a jitted function, it will take extra-time to compile. Subsequent executions are much faster! (Timings are from my Laptop with a mobile NVIDIA 4070.)
+The first call includes JIT compilation; subsequent executions reuse the compiled
+function and are much faster.
 
 Let's verify by comparing to **scipy**'s KDTree (you may need to install it with `pip install scipy`)
 
@@ -141,14 +145,14 @@ print(f"jz-tree: {t1-t0:.2f}s, scipy: {t2-t1:.2f}s")
 ```
 
     All radii identical True
-    Fraction of indices different: 2e-07
+    Fraction of indices different: 1.875e-07
     Radius collision fraction: 4.4285713e-07
-    jz-tree: 0.27s, scipy: 19.63s
+    jz-tree: 0.13s, scipy: 16.14s
 
 
 Quite a speed-up! 
 
-Note that the results agree perfectly within the margin of error: all neighbour radii are exactly identical, but a very small number of indices differ. This is because for `10^7` particles, we already get a notable number of floating-point collisions (where two or more radii in a neighbour list are identical at machine precision). `scipy` and `jz-tree` have different tie-breaking behaviour. Feel free to verify that for each differing index, there is a second particle at the same radius.
+Note that the results agree perfectly within the margin of error: the neighbour radii agree within `np.allclose` tolerances, but a very small number of indices differ. This is because for `10^7` particles, we already get a notable number of floating-point collisions (where two or more radii in a neighbour list are identical at machine precision). `scipy` and `jz-tree` have different tie-breaking behaviour. Feel free to verify that for each differing index, there is a second particle at the same radius.
 
 ## Friends-of-friends groups
 
@@ -248,7 +252,7 @@ print(f"Dt1 = {t1-t0:.2f}s, Dt2 = {t2-t1:.2f}s")
        23969   23969       1       1     141     142     142     142 4267019
      4267018 4267020]
     labels consistent: True True
-    Dt1 = 0.11s, Dt2 = 4.47s
+    Dt1 = 0.10s, Dt2 = 2.60s
 
 
 Again, a significant speed-up -- though the performance of **hfof** is also quite impressive, given the limited hardware used!
