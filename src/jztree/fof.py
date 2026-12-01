@@ -372,7 +372,7 @@ def _distr_detect_new_cross_task_links(igroup, igroup_new, origin_group, dev_spl
     remote = irank != rank
     mask = (igroup != igroup_new) & was_root & remote & valid
     indices = jnp.where(mask, size=len(igroup))
-    num_links = jnp.sum(mask)
+    num_links = jnp.sum(mask, dtype=jnp.int32)
     
     links = Link(
         Label(irank[indices], origin_group[indices]),
