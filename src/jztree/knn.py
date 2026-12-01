@@ -248,8 +248,9 @@ def _neighbour_dual_walk(th: TreeHierarchy, get_node_data: Callable, filter_node
         
         return ilist, counts.at[level].set(ilist.ispl[-1])
 
-    # Interaction counts vary between devices, including the initial loop carry.
-    counts = pcast_like(jnp.zeros(nlevels, dtype=jnp.int32), th.lvl.data)
+    # Interaction counts vary over the mapped axes even when tree levels are
+    # replicated (e.g. a one-plane tree on a single-device mesh).
+    counts = pcast_vma(jnp.zeros(nlevels, dtype=jnp.int32), axis_name)
     ilist, counts = jax.lax.fori_loop(0, nlevels, handle_level,
         (ilist, counts), unroll=True)
     return (ilist, counts) if return_counts else ilist

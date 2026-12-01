@@ -321,3 +321,27 @@ def test_distr_kde(owner, inferred, separate, dim):
         if actual.ndim == 3:
             pad = pad[..., None]
         assert np.all(_fetch(jnp.where(pad, actual, 0)) == 0)
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_kde_single_device_map_tracing(adaptive):
+    """Replicated tree levels must not make the interaction-count carry invariant."""
+    from jztree.kde import kde, KNNBandwidth
+    from jztree.jax_ext import shard_map_constructor
+
+    one_device = jax.sharding.Mesh(jax.devices()[:1], ('gpus',),
+                                   axis_types=(AxisType.Auto,))
+
+    def estimate(cfg):
+        part = ics.uniform_particles(N=10000, npad=5000)
+        valid = jnp.arange(part.pos.shape[0]) < part.num
+        weights = jnp.where(valid, 1.0 / part.num_total, 0).astype(part.pos.dtype)
+        bandwidth = KNNBandwidth(k=32) if adaptive else 0.1
+        return kde(part, bandwidth, weights=weights, boxsize=1.0, cfg=cfg)
+
+    mapped = shard_map_constructor(estimate, in_specs=(None,), out_specs=P(-1))(
+        one_device, jit=True)
+    # The reported failure occurs during tracing, before any CUDA kernel runs.
+    result = jax.eval_shape(mapped, KNNConfig(extra_pad_fac=0.1))
+    assert result.shape == (1, 15000)
+    assert result.dtype == jnp.float32
