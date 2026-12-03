@@ -44,11 +44,9 @@ dev = [
     "scipy",
     "scikit-learn",
     "matplotlib>=3.10.6",
-    "pytest-jax-bench",
-    # code generation: src/jztree_cuda/generated was produced with jstuecker/jax_ffi_gen main
-    # at c0baf2f (extra_defs; newer than the 0.6.1 release on PyPI). Pin the next release once
-    # published.
-    "jax-ffi-gen",
+    "pytest-jax-bench>=0.5.1",
+    # Includes the generator features used by src/jztree_cuda/generated.
+    "jax-ffi-gen>=0.7.0",
 
     "ipykernel>=6.30.1",
     

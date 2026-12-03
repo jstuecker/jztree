@@ -21,6 +21,10 @@
 
 ### New capabilities
 
+* **FoF catalogues:** velocity-bearing particle data now also produces the
+  one-dimensional velocity dispersion (`vel_disp`), and light-cone radial
+  velocities produce `v_rad_disp`.
+
 * **Radius queries:** `query_ball` accepts a scalar or per-query radius and returns
   packed neighbour indices and offsets, including neighbours on the boundary.
   `QueryBallConfig.alloc_fac_neighbours` controls output capacity; insufficient

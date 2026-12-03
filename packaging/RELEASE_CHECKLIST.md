@@ -30,6 +30,22 @@ wheels into this release: Python/FFI bindings changed together.
   but failed its warning-as-error check because the SciPy inventory timed out;
   other inventories loaded. This is not a successful external-link audit.
 
+## Public-repository integration (3 December 2026)
+
+- Merged public main `fe403cb` (FoF velocity dispersions) into private dev,
+  retaining its history so public main can advance by fast-forward.
+- Development tools require published `pytest-jax-bench>=0.5.1` and
+  `jax-ffi-gen>=0.7.0`; generated CUDA bindings were not regenerated.
+- Sphinx release metadata now reads 1.2.0; the changelog includes the merged
+  velocity-dispersion outputs.
+- Strict offline HTML build, 16 packaging/staging tests, and two pure Python
+  allocation-diagnostic tests pass. Public CI/Pages deployment is pending the
+  owner's public push. No new distributed or final-wheel test is claimed.
+- CUDA 12 pre-SM60 double reductions now use a CAS fallback (SM52 full kNN
+  compilation plus fallback/native atomic GPU smoke checks passed). Compatible
+  CMake object directories survive source updates, while wheels remain keyed to
+  the complete source fingerprint. Resume builds without deleting output caches.
+
 ## Owner verification update
 
 The owner reports all tests passed after retesting the previously failed DISCO-DJ

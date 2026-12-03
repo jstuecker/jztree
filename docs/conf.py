@@ -126,7 +126,7 @@ _install_jax_stub()
 project = 'jz-tree'
 copyright = '2026, Jens Stücker'
 author = 'Jens Stücker'
-release = '1.1.0'
+release = '1.2.0'
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
