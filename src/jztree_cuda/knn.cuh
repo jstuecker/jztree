@@ -562,7 +562,7 @@ __global__ void NeighbourReduceVJPKernel(
                 source_identity[p.id][1] == query_identity[iq][1]) return;
             auto pair_grad = reduction.accumulate(dx, r2, p.id);
             for (int d=0; d<dim; ++d) {
-                atomicAdd(&grad_source_pos[p.id][d], pair_grad[d]);
+                jztree::atomic_add(&grad_source_pos[p.id][d], pair_grad[d]);
                 gpos[d] -= pair_grad[d];
             }
         });
@@ -573,7 +573,7 @@ __global__ void NeighbourReduceVJPKernel(
             else if (kth_id >= 0 && radius > 0 && isfinite(radius)) {
                 for (int d=0; d<dim; ++d) {
                     tvec value = gradius*kth_dx[d]/radius;
-                    atomicAdd(&grad_source_pos[kth_id][d], value);
+                    jztree::atomic_add(&grad_source_pos[kth_id][d], value);
                     gpos[d] -= value;
                 }
             }

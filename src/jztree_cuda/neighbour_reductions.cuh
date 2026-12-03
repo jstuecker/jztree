@@ -1,6 +1,7 @@
 #ifndef NEIGHBOUR_REDUCTIONS_H
 #define NEIGHBOUR_REDUCTIONS_H
 #include "common/math.cuh"
+#include "common/atomic.cuh"
 
 // One weighted sum per input field. h belongs to the query in both directions.
 template<int dim, typename T, int nfields>
@@ -44,7 +45,7 @@ struct PolynomialKDE {
             T value = T(1);
             if constexpr (nfields > 0)
                 value = scatter ? query[d] : fields[(size_t)source_index*nfields+d];
-            if (scatter) atomicAdd(output + (size_t)source_index*noutputs+d, w*value);
+            if (scatter) jztree::atomic_add(output + (size_t)source_index*noutputs+d, w*value);
             else sums[d] += w*value;
         }
     }
@@ -106,7 +107,7 @@ struct PolynomialKDEVJP {
             if constexpr (nfields > 0) {
                 value = scatter ? query[d] : fields[(size_t)source_index*nfields+d];
                 if (scatter) grad_query[d] += norm*shape*cot;
-                else atomicAdd(grad_fields+(size_t)source_index*nfields+d, norm*shape*cot);
+                else jztree::atomic_add(grad_fields+(size_t)source_index*nfields+d, norm*shape*cot);
             }
             weight_grad += cot*value;
         }
@@ -154,7 +155,7 @@ struct GaussianKDE {
             T value = T(1);
             if constexpr (nfields > 0)
                 value = scatter ? query[d] : fields[(size_t)source_index*nfields+d];
-            if (scatter) atomicAdd(output + (size_t)source_index*noutputs+d, w*value);
+            if (scatter) jztree::atomic_add(output + (size_t)source_index*noutputs+d, w*value);
             else sums[d] += w*value;
         }
     }
@@ -195,7 +196,7 @@ struct GaussianKDEVJP : GaussianKDE<dim,T,nfields> {
             T value = T(1);
             if constexpr (nfields > 0) {
                 if (this->scatter) grad_query[d] += w*cot;
-                else atomicAdd(grad_fields + (size_t)source_index*nfields+d, w*cot);
+                else jztree::atomic_add(grad_fields + (size_t)source_index*nfields+d, w*cot);
                 value = this->scatter ? this->query[d] : this->fields[(size_t)source_index*nfields+d];
             }
             weighted_cot += w*cot*value;

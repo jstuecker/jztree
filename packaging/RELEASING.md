@@ -12,7 +12,7 @@ checks pass. No build or upload is triggered by documentation preparation.
 ## Before building
 
 - Review and commit the release changes. The Python interface and both backends declare version 1.2.0; the interface extras pin matching backends. Do not reuse older backend wheels because the CUDA FFI changed.
-- Avoid modifying build inputs while a build runs. The build cache is keyed by source contents, package/build settings, Python version, and Docker image ID. Source changes select a fresh build directory; merely committing unchanged files does not invalidate it.
+- Avoid modifying build inputs while a build runs. The build cache is keyed by source contents, package/build settings, Python version, and Docker image ID. Source changes select fresh wheel output directories. Compatible CMake object directories are reused across source changes: CMake checks dependencies and rebuilds affected targets. Python, requested dependencies, architectures, platform and Docker image must match; merely committing unchanged files does not invalidate the cache.
 - Install Docker and ensure your user can run it. The scripts need internet access for the first image/environment setup. The build uses containers, not your active Python environment, and needs no GPU.
 - The CUDA 12 builder now uses manylinux_2_28, like CUDA 13. Both release wheel families require Linux x86-64 with glibc >=2.28. This avoids trying to install the pinned JAX wheels (which require glibc >=2.27) in the previous glibc 2.17 container.
 

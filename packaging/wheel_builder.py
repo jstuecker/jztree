@@ -137,6 +137,31 @@ def prepare_environment(root, env_dir, mode, py_version, requirements):
     return py
 
 
+def incremental_build_directory(root, output, state, environment):
+    """Reuse CMake objects only; wheel completion remains source-specific."""
+    expected = {k: v for k, v in environment.items() if k != 'source'}
+    candidates = [state / 'cmake']
+    records = sorted(output.glob('*/' + state.name + '/inputs.json'),
+                     key=lambda p: p.stat().st_mtime, reverse=True)
+    for record in records:
+        previous = json.loads(record.read_text())
+        if {k: v for k, v in previous.items() if k != 'source'} != expected:
+            continue
+        pointer = record.parent / 'cmake-directory.json'
+        candidate = (Path(json.loads(pointer.read_text())['path']) if pointer.exists()
+                     else record.parent / 'cmake')
+        # Never reuse another checkout's absolute CMake paths.
+        cache = candidate / 'CMakeCache.txt'
+        if (candidate.is_relative_to(output) and cache.is_file() and
+                f'CMAKE_HOME_DIRECTORY:INTERNAL={root}'
+                in cache.read_text().splitlines()):
+            candidates.insert(0, candidate)
+            break
+    selected = candidates[0]
+    atomic_json(state / 'cmake-directory.json', {'path': str(selected)})
+    return selected
+
+
 def build_one(root, mode, py_version, source, output, image, jax_version):
     package = 'jztree' if mode == 'main' else f'jztree-{mode}'
     requirements = dependencies(mode, jax_version)
@@ -178,7 +203,8 @@ def build_one(root, mode, py_version, source, output, image, jax_version):
                 '-o', raw, package_dir]
         if mode != 'main':
             # Stable build directory retains completed object files after an interruption.
-            args += [f'-Cbuild-dir={state / "cmake"}', '-Cbuild.verbose=true']
+            build_dir = incremental_build_directory(root, output, state, environment)
+            args += [f'-Cbuild-dir={build_dir}', '-Cbuild.verbose=true']
         run(*args, env=env, cwd=root)
         atomic_json(state / 'raw-complete.json', wheel_manifest(raw))
     wheel = next(raw.glob('*.whl'))

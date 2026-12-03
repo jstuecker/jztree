@@ -47,6 +47,8 @@ class WheelBuilderTests(unittest.TestCase):
                 build_dir = Path(build_args[0].split('=', 1)[1])
                 build_dir.mkdir(parents=True, exist_ok=True)
                 (build_dir / 'compiled-object').write_text('retained')
+                (build_dir / 'CMakeCache.txt').write_text(
+                    f'CMAKE_HOME_DIRECTORY:INTERNAL={self.root}\n')
             if self.interrupt_build:
                 self.interrupt_build = False
                 raise subprocess.CalledProcessError(130, args)
@@ -95,6 +97,34 @@ class WheelBuilderTests(unittest.TestCase):
         initial = self.build()
         self.assertNotEqual(initial, self.build(source='new source'))
         self.assertNotEqual(initial, self.build(image='new image'))
+
+    def test_source_change_reuses_objects_but_builds_new_wheel(self):
+        first = self.build()
+        self.calls.clear()
+        second = self.build(source='changed header')
+        build = next(c for c in self.calls if c[:2] == ['uv', 'build'])
+        cache_arg = next(a for a in build if a.startswith('-Cbuild-dir='))
+        self.assertEqual(cache_arg, '-Cbuild-dir=' + str(first.parent / 'cmake'))
+        self.assertNotEqual(first, second)
+        self.assertTrue(any('auditwheel' in c for c in self.calls))
+
+    def test_changed_environment_does_not_reuse_objects(self):
+        first = self.build()
+        self.calls.clear()
+        second = self.build(image='different compiler image')
+        build = next(c for c in self.calls if c[:2] == ['uv', 'build'])
+        self.assertIn('-Cbuild-dir=' + str(second.parent / 'cmake'), build)
+        self.assertNotEqual(first, second)
+
+    def test_interrupted_old_source_cache_can_resume_after_fix(self):
+        self.interrupt_build = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.build()
+        old = next(a for a in self.calls[-1] if a.startswith('-Cbuild-dir='))
+        self.calls.clear()
+        self.build(source='fixed header')
+        build = next(c for c in self.calls if c[:2] == ['uv', 'build'])
+        self.assertIn(old, build)
 
     def test_corrupted_completed_wheel_is_repaired(self):
         out = self.build()
