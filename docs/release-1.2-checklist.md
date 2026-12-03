@@ -30,7 +30,16 @@ wheels into this release: Python/FFI bindings changed together.
   but failed its warning-as-error check because the SciPy inventory timed out;
   other inventories loaded. This is not a successful external-link audit.
 
-## Required on a CUDA machine before release
+## Owner verification update
+
+The owner reports all tests passed after retesting the previously failed DISCO-DJ
+and radius-query cases. No detailed environment or wheel manifest was supplied
+with that report, so it is recorded as owner-reported testing rather than an
+independent fresh-release-wheel certification. The owner explicitly chose to
+skip further multi-GPU verification based on prior coverage; the list below
+retains recommended coverage, not a requirement to repeat distributed tests.
+
+## Remaining release checks and recommended coverage
 
 1. Build the final wheels with the commands below. Inspect clean installs of
    these exact wheels, not a source checkout or an old editable extension.
@@ -44,7 +53,8 @@ wheels into this release: Python/FFI bindings changed together.
    Run non-quick kNN tests as well, including large-k/concentrated distributions.
    Independently verify k=64/128 on concentrated inputs with defaults first,
    recording any allocation recovery; uniform k=53/133 coverage alone is not that check.
-4. Exercise distributed kNN/FoF, separate queries, varying axes, KDE/reductions,
+4. Prior distributed coverage (no additional run requested by the owner):
+   kNN/FoF, separate queries, varying axes, KDE/reductions,
    and catchable allocation failures on multiple GPUs. Use one GPU per task,
    exclusive nodes, all 32 CPUs/node (8/task with four GPUs/node). For relevant
    JAX versions apply the documented fixes before backend initialization.

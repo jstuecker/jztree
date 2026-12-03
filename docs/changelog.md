@@ -2,7 +2,7 @@
 
 ## Version 1.2.0
 
-* **New search and density tools:** [`query_ball`](quickstart.md#radius-queries-quickstart) finds all
+* **New search and density tools:** {ref}`query_ball <radius-queries-quickstart>` finds all
   neighbours within a supplied radius; [KDE](kde.md) estimates weighted densities
   with fixed or adaptive bandwidths; the [custom reductions interface](custom_knn_reductions.md)
   accumulates neighbour contributions without storing full neighbour lists, which
