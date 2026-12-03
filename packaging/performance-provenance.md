@@ -1,4 +1,6 @@
-# Performance measurements
+# Internal performance-figure provenance
+
+Maintainer notes only; not part of the user documentation.
 
 The README and documentation landing page show the approved revised manuscript's
 single-A100 kNN comparison (k=30, three-dimensional uniform random positions).
@@ -40,7 +42,7 @@ NumPy and Matplotlib, or `./replot.sh` for the pinned CPU environment. This is
 not a claim that the private repository is publicly accessible. The publication
 artifact is being prepared separately.
 
-`docs/_static/knn_libraries_comparison.provenance.json` identifies this exact
+`packaging/knn_libraries_comparison.provenance.json` identifies this exact
 figure asset and the current manuscript reference. The older bounding-box figures
 in the changelog are separate experiments on their explicitly described historical
 baselines. Their speedup ranges must not be interpreted as measurements of the

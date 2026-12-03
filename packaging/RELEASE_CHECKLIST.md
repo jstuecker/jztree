@@ -12,7 +12,7 @@ wheels into this release: Python/FFI bindings changed together.
 - Release staging generates `_version.py` from the interface distribution's
   explicit version, avoiding stale editable-build versions in the Python wheel.
 - README/docs comparison figure now matches the approved revised manuscript.
-  `performance.md` and the asset provenance JSON identify its earlier measured
+  Internal `packaging/performance-provenance.md` and the asset provenance JSON identify its earlier measured
   revision, mean statistics, timing boundaries and validation limitations.
 - Unsupported blanket fastest-library claims removed from the landing page and
   quickstart. Historical bounding-box comparisons retain their baseline caveats.

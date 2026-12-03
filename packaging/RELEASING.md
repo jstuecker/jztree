@@ -5,7 +5,7 @@ Historical source validation (not a v1.2 release sign-off): the selected four-A1
 ## Release status
 
 Preparation does not certify new binaries. The release owner performs the wheel
-build and publication. See `docs/release-1.2-checklist.md` for checks completed
+build and publication. See `packaging/RELEASE_CHECKLIST.md` for checks completed
 locally and the GPU/wheel checks still required. Do not tag or upload until those
 checks pass. No build or upload is triggered by documentation preparation.
 

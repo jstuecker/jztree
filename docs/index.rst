@@ -7,8 +7,8 @@ Welcome to the documentation of jz-tree!
 It includes nearest-neighbour and radius searches, friends-of-friends grouping,
 experimental kernel density estimation, and custom neighbour reductions.
 The following comparison measures 30-nearest-neighbour searches in three dimensions
-on one NVIDIA A100. See :doc:`performance` for the measured revision, timing
-conventions and limitations; this is not a benchmark of every subsequent commit.
+on one NVIDIA A100. The figure is from the
+`jz-tree article <https://arxiv.org/abs/2604.05885>`_; see the article for benchmark details.
 
 .. image:: _static/knn_libraries_comparison.png
    :width: 60%
@@ -58,14 +58,12 @@ Related projects
    :maxdepth: 2
    :caption: Contents:
 
-   performance.md
    installation.md
    quickstart.md
    kde.md
    error_handling.md
    multi_gpu_guide.md
    known_issues.md
-   release-1.2-checklist.md
    api.rst
    attribution.md
    changelog.md

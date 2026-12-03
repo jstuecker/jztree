@@ -16,7 +16,7 @@ It includes:
 
 ![Nearest-neighbour search performance compared with other libraries](docs/_static/knn_libraries_comparison.png)
 
-Comparison of 30-nearest-neighbour searches in three dimensions on a single NVIDIA A100 GPU. See [benchmark conditions and provenance](docs/performance.md) for the measured revision, timing boundaries and limitations. These measurements precede the final v1.2 release commit.
+Comparison of 30-nearest-neighbour searches in three dimensions on a single NVIDIA A100 GPU. Figure from the [jz-tree article](https://arxiv.org/abs/2604.05885); see the article for benchmark details.
 
 ## Attribution
 

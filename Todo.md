@@ -2,7 +2,7 @@
 
 ## Version 1.2 release
 
-Use [the release checklist](docs/release-1.2-checklist.md) for completed preparation
+Use [the release checklist](packaging/RELEASE_CHECKLIST.md) for completed preparation
 and required GPU/wheel checks. Packaging versions are prepared; binaries are not.
 
 - Validate fresh CUDA 12/13 wheels and the advertised JAX minimum before publication.
