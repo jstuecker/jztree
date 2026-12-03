@@ -1,10 +1,17 @@
-# Releasing jz-tree 1.1.0
+# Releasing jz-tree 1.2.0
 
-The cluster JAX investigation is complete: the selected four-A100 FMM, gradient, simulation, kNN, and FoF checks passed with JAX 0.11.1 using the documented workarounds. This validates that tested source setup, not yet the new release wheels. No release wheels have been built or published as part of preparation.
+Historical source validation (not a v1.2 release sign-off): the selected four-A100 FMM, gradient, simulation, kNN, and FoF checks passed with JAX 0.11.1 using the documented workarounds. This validates that tested source setup, not yet the new release wheels. No release wheels have been built or published as part of preparation.
+
+## Release status
+
+Preparation does not certify new binaries. The release owner performs the wheel
+build and publication. See `docs/release-1.2-checklist.md` for checks completed
+locally and the GPU/wheel checks still required. Do not tag or upload until those
+checks pass. No build or upload is triggered by documentation preparation.
 
 ## Before building
 
-- Review and commit the release changes. The Python interface and both backends declare version 1.1.0; the interface extras pin matching backends. Do not reuse older backend wheels because the CUDA FFI changed.
+- Review and commit the release changes. The Python interface and both backends declare version 1.2.0; the interface extras pin matching backends. Do not reuse older backend wheels because the CUDA FFI changed.
 - Avoid modifying build inputs while a build runs. The build cache is keyed by source contents, package/build settings, Python version, and Docker image ID. Source changes select a fresh build directory; merely committing unchanged files does not invalidate it.
 - Install Docker and ensure your user can run it. The scripts need internet access for the first image/environment setup. The build uses containers, not your active Python environment, and needs no GPU.
 - The CUDA 12 builder now uses manylinux_2_28, like CUDA 13. Both release wheel families require Linux x86-64 with glibc >=2.28. This avoids trying to install the pinned JAX wheels (which require glibc >=2.27) in the previous glibc 2.17 container.
@@ -51,17 +58,17 @@ Only stage the artifacts listed in the three current manifests for publication. 
 
 - Inspect metadata and platform tags, and run `twine check` on the selected wheels.
 - Test installed wheels in clean environments, using only one CUDA backend per environment, and run tests from `checks` with `pytest tests --quick`.
-- Include x64 and distributed checks on representative CUDA 12 and CUDA 13 setups. Test the same binaries with the build baseline and newer intended runtime JAX versions, including 0.11.1 and the cluster workarounds. The advertised `jax>=0.8.0` minimum still needs validation against these binaries or adjustment before publication.
+- Include x64 and distributed checks on representative CUDA 12 and CUDA 13 setups. Test the same binaries with the build baseline and newer intended runtime JAX versions, including the paper runtime 0.12.1 and the documented cluster workarounds. The advertised `jax>=0.8.0` minimum still needs validation against these binaries or adjustment before publication.
 - Check imports/basic execution for each supported Python version. The compact cluster source tests do not replace wheel testing.
 
 The build-runner's CPU-only restart tests can be run from `checks` with `python -m unittest discover -s ../packaging/tests -v`; they use synthetic files and mocked commands, not CUDA compilation.
 
 ## Tag and publish after validation
 
-Tag the tested release commit `v1.1.0` and push that tag once the wheels pass. The root `pyproject.toml` intentionally retains SCM-derived versioning; the tag makes source builds report 1.1.0. The three packaging projects use explicit versions and can build before the tag. Do not manually edit generated `src/jztree/_version.py`.
+Tag the tested release commit `v1.2.0` and push that tag once the wheels pass. The root `pyproject.toml` intentionally retains SCM-derived versioning; the tag makes source builds report 1.2.0. The three packaging projects use explicit versions and can build before the tag. Do not manually edit generated `src/jztree/_version.py`.
 
 Upload the validated CUDA backend distributions first, then the matching Python interface package. Verify fresh PyPI installs and publish the GitHub release notes. No script here tags, commits, or uploads automatically.
 
 ## Historical build-time baseline
 
-Successful logs from 6 April 2026 show approximately 68 minutes for four CUDA 13 wheels and 50 minutes for three CUDA 12 wheels: 15–18 minutes per wheel, or about 118 minutes in total, excluding image/environment setup and wheel repair. Those logs appear to show serial Make compilation. Allow 2–3 hours as an initial planning estimate; parallel compilation should help, but the new 1.1.0 build times have not yet been measured.
+Successful logs from 6 April 2026 show approximately 68 minutes for four CUDA 13 wheels and 50 minutes for three CUDA 12 wheels: 15–18 minutes per wheel, or about 118 minutes in total, excluding image/environment setup and wheel repair. Those logs appear to show serial Make compilation. Allow 2–3 hours as an initial planning estimate; parallel compilation should help, but the new 1.2.0 build times have not yet been measured.

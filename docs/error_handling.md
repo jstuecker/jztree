@@ -63,7 +63,9 @@ except RuntimeError as e:
     cfg = jz.apply_fix(cfg, e)
 ```
 
-    jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
+Output format (schematic; capacities depend on the input and configuration):
+
+    jztree: cfg.alloc_fac_ilist: <old value> -> <new value> (need <required>, have <capacity>)
 
 The value may also be in a nested configuration, e.g. `cfg.tree.alloc_fac_nodes`; `apply_fix`
 finds it by name. Radius queries work the same way with `jz.config.QueryBallConfig`, whose
@@ -83,8 +85,10 @@ similar inputs:
 print(rnn.shape, inn.shape, cfg.alloc_fac_ilist)
 ```
 
-    jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
-    (50000, 2000) (50000, 2000) 334.089786624
+Output format (schematic; capacities depend on the input and configuration):
+
+    jztree: cfg.alloc_fac_ilist: <old value> -> <new value> (need <required>, have <capacity>)
+    (50000, 2000) (50000, 2000) <new value>
 
 Each attempt compiles the function again with the new configuration. Errors that are not
 failed checks are raised unchanged.

@@ -215,8 +215,8 @@ We may again wish to test our output against another library. Let's setup a larg
 three dimensions. (Note: By default, **jz-tree** supports FoF in 2 and 3 dimensions, but if you
 need a different dimension, you can easily add it, by recompiling from sources).
 
-Running the following requires installing [hfof](https://github.com/pec27/hfof) -- which is as far
-as I know the fastest publicly available single-CPU FoF library:
+Running the following requires installing the single-CPU FoF library
+[hfof](https://github.com/pec27/hfof):
 
 
 ```python
@@ -358,8 +358,10 @@ was traced and which configuration value to increase. You can do this yourself, 
 print(rnn.shape, inn.shape, cfg.alloc_fac_ilist)
 ```
 
-    jztree: cfg.alloc_fac_ilist: 256 -> 334.1 (need 633252, have 533760)
-    (50000, 2000) (50000, 2000) 334.089786624
+Output format (schematic; capacities depend on the input and configuration):
+
+    jztree: cfg.alloc_fac_ilist: <old value> -> <new value> (need <required>, have <capacity>)
+    (50000, 2000) (50000, 2000) <new value>
 
 The [error handling guide](error_handling.md) explains how to catch such errors, fix
 configurations automatically and what changes for multi-GPU runs.

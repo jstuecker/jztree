@@ -1,19 +1,29 @@
 # Todo
 
-## Documentation
+## Version 1.2 release
 
-- Regenerate the example outputs in `docs/error_handling.md` and `docs/quickstart.md` (and the
-  notebooks): they still show `cfg.alloc_fac_ilist: 256 -> 334.1`, from before the kNN default
-  became 200 (and `alloc_fac_nodes` 1.1, regularization on).
-- Document the comm factors (`alloc_fac_comm_nodes`, `alloc_fac_comm_particles`) in the
-  multi-GPU guide, and that extreme distributions or large k may need larger factors.
+Use [the release checklist](docs/release-1.2-checklist.md) for completed preparation
+and required GPU/wheel checks. Packaging versions are prepared; binaries are not.
 
-## Allocation factors
+- Validate fresh CUDA 12/13 wheels and the advertised JAX minimum before publication.
+- Independently check k=64/128 on concentrated inputs at current defaults; record
+  capacity recovery. Existing uniform k=53/133 tests do not settle this.
+- Measure `alloc_fac_distr_links` (0.01): clustered FoF loads previously needed up
+  to 4x for almost fully linked Gaussians (two tests retain 0.1). Do not lower or
+  raise defaults silently during release preparation.
+- Regenerate recovery example transcripts/notebooks on a compatible GPU if exact
+  numerical outputs are wanted. Markdown now labels its recovery output schematic.
+- Resolve the developer `jax-ffi-gen` release pin before claiming reproducible
+  regeneration; checked-in generated bindings remain the ordinary build inputs.
 
-- `stats.AllocStats.print_suggestions` still reports the node-exchange fill against
-  `alloc_fac_nodes`; report it for `alloc_fac_comm_nodes` / `alloc_fac_comm_particles`.
-- Check k > 16 (k=64, 128) at the new defaults (`alloc_fac_ilist` 200), also with the steep cusp.
-- Measure `alloc_fac_distr_links` (0.01): clustered FoF loads needed up to 4x for almost fully
-  linked Gaussians (two tests keep 0.1).
-- Align the comm factors with jzfmm (`alloc_fac_comm_nodes/particles` 1.5/1.5 there, 1.5/1.25 here)
-  and let jzfmm's checks use `fix=` names so `apply_fix` can recover automatically.
+## Separate integration work (not a jztree release blocker)
+
+- Consider whether jzfmm communication factors should match jztree; currently
+  node/particle factors are 1.5/1.5 there versus 1.5/1.25 here. This does not imply
+  they should be changed: verify capacities and `fix=` recovery in that project.
+
+## Reconciled during release preparation
+
+- Communication capacities are documented in the multi-GPU guide.
+- Allocation statistics now distinguish local tree capacity from communication
+  capacities, rather than suggesting local node changes for remote-buffer usage.

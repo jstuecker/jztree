@@ -1,0 +1,11 @@
+{
+  "asset": "knn_libraries_comparison.png",
+  "sha256": "b99a17f0a25a5c59b9cdfb06a52b870478719573382388ebe6627c95b21f8c06",
+  "comparisons_renderer_commit": "6d576676950b6ef0abef2dc52bd337cd7dbd36b9",
+  "audit_snapshot_commit": "8bb167d3b77284848f62bbaadfbc5656aa755651",
+  "manuscript_commit": "11e214d4a751f08440e5a9d812f0ca42f43a8b0a",
+  "measured_jztree_commit": "47e4a1f85f493c3769e3a953e7ec7064a9d165fe",
+  "figure": "knn_libraries",
+  "statistic": "arithmetic mean",
+  "source_data": "paper/data/jztree-v1/measurements.json in comparisons snapshot"
+}

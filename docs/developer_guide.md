@@ -436,7 +436,7 @@ Building wheels for this project is non-trivial because CUDA extension modules a
 ### Why there are two builders
 
 * **CUDA 13** is built with a `manylinux_2_28` baseline.
-* **CUDA 12** is built with a `manylinux_2_17` baseline and uses conda/micromamba inside the container to install CUDA tooling reliably.
+* **CUDA 12** is built with a `manylinux_2_28` baseline and uses conda/micromamba inside the container to install CUDA tooling reliably.
 
 This separation keeps each pipeline stable while still supporting broader deployment targets.
 
@@ -474,7 +474,7 @@ Important variables:
     * CUDA 12 on Python 3.14 may fail due to missing compatible `jaxlib` wheels for `jax[cuda12-local]`.
 * `CUDA_ARCHS`: set to `all` for full coverage, or a smaller value (for example `87`) for faster iteration.
 * `AUDITWHEEL_PLAT`: controls the repaired wheel tag (`manylinux_2_28_x86_64` for CUDA13,
-    `manylinux_2_17_x86_64` for CUDA12 by default).
+    `manylinux_2_28_x86_64` for CUDA12 by default).
 * `COPY_TO_PACKAGE_DIST`: if `1`, repaired wheels are copied into the package `dist/` directory.
 
 ### Output locations

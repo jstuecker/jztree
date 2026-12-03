@@ -27,7 +27,7 @@ class WheelBuilderTests(unittest.TestCase):
         project = self.root / 'packaging/jztree'
         project.mkdir()
         for name in ('pyproject.toml', 'README.md'):
-            (project / name).write_text('fixture')
+            (project / name).write_text('[project]\nversion = \"1.2.0\"\n' if name == 'pyproject.toml' else 'fixture')
         for name in ('jztree', 'jztree_utils'):
             (self.root / 'src' / name).mkdir()
             (self.root / 'src' / name / '__init__.py').write_text('# fixture')
@@ -131,6 +131,16 @@ class WheelBuilderTests(unittest.TestCase):
         build = next(c for c in self.calls if c[:2] == ['uv', 'build'])
         self.assertIn('python-source', build[-1])
         self.assertNotEqual(Path(build[-1]), self.root / 'packaging/jztree')
+
+    def test_staged_version_matches_distribution_not_old_editable_build(self):
+        old = self.root / 'src/jztree/_version.py'
+        old.write_text("version = '1.1.1.dev85'\n")
+        package = builder.stage_python_package(self.root, self.root / 'state')
+        namespace = {}
+        exec((package / '../../src/jztree/_version.py').read_text(), namespace)
+        self.assertEqual(namespace['__version__'], '1.2.0')
+        self.assertEqual(namespace['version_tuple'], (1, 2, 0))
+        self.assertIn('1.1.1.dev85', old.read_text())
 
     def test_setuptools_staging_excludes_old_build_artifacts(self):
         old = self.root / 'packaging/jztree/build/lib'

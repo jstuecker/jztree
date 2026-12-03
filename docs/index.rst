@@ -3,11 +3,12 @@ jz-tree documentation
 
 Welcome to the documentation of jz-tree!
 
-**jz-tree** offers a framwork for GPU-friendly implementations of tree algorithms in jax (with
-a CUDA backend). Currently, nearest neighbour search and friends-of-friends are implemented, but 
-more may come in the future! As far as we know, **jz-tree** offers the fastest GPU 
-implementation of these two algorithms at the time of writing. For example, this is a benchmark of a
-30-nearest neighbour search in three dimensions, run on a single NVIDIA-A100 GPU:
+**jz-tree** provides GPU-native spatial trees for JAX with a CUDA backend.
+It includes nearest-neighbour and radius searches, friends-of-friends grouping,
+experimental kernel density estimation, and custom neighbour reductions.
+The following comparison measures 30-nearest-neighbour searches in three dimensions
+on one NVIDIA A100. See :doc:`performance` for the measured revision, timing
+conventions and limitations; this is not a benchmark of every subsequent commit.
 
 .. image:: _static/knn_libraries_comparison.png
    :width: 60%
@@ -57,12 +58,14 @@ Related projects
    :maxdepth: 2
    :caption: Contents:
 
+   performance.md
    installation.md
    quickstart.md
    kde.md
    error_handling.md
    multi_gpu_guide.md
    known_issues.md
+   release-1.2-checklist.md
    api.rst
    attribution.md
    changelog.md

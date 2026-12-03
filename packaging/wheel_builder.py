@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+import tomllib
 import zipfile
 
 
@@ -94,6 +95,18 @@ def stage_python_package(root, state):
     for name in ('jztree', 'jztree_utils'):
         shutil.copytree(root / 'src' / name, staged / 'src' / name,
                         ignore=ignore, dirs_exist_ok=True)
+    # The checkout's SCM-generated file can describe an older editable build.
+    # The staged release package must agree with its distribution metadata even
+    # before the release tag exists. Leave the checkout-generated file untouched.
+    version = tomllib.loads((package / 'pyproject.toml').read_text())['project']['version']
+    parts = version.split('.')
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise ValueError(f'Expected a final three-component release version, got {version!r}')
+    (staged / 'src/jztree/_version.py').write_text(
+        '# Generated for release staging; do not edit.\n'
+        f'__version__ = version = {version!r}\n'
+        f'__version_tuple__ = version_tuple = {tuple(map(int, parts))!r}\n'
+        '__commit_id__ = commit_id = None\n')
     return package
 
 
