@@ -1,4 +1,40 @@
-# Releasing jz-tree 1.2.0
+# Releasing jz-tree
+
+## Version 1.2.1: Python-only patch
+
+Build and publish only the `jztree` Python distribution at 1.2.1. CUDA kernels
+and FFI bindings are unchanged from 1.2.0; keep both backend packages and the
+Python package's CUDA extras pinned to 1.2.0. No CUDA wheel rebuild is needed.
+The root source project retains SCM versioning; do not edit `_version.py`.
+
+From a clean checkout of the prepared release commit:
+
+```bash
+./packaging/run-wheel-builds.sh main
+```
+
+Here `main` selects the Python package build, not a Git branch. This stages the
+Python sources and generates version 1.2.1 inside the wheel even before tagging.
+Use `packaging/output/main/latest.json` to select the exact wheel and verify its
+SHA-256 checksum. Do not run `stage-release.py` for this patch: that script is
+for the full, matching-version three-package matrix described below.
+
+Run `uvx --from twine twine check <exact-wheel-path>`. In a clean environment,
+install that wheel with the appropriate CUDA extra and test it with the
+published 1.2.0 backend, including the FoF selection/helper tests and int32
+boundary tests. Verify the installed interface reports 1.2.1 and the backend
+reports 1.2.0. Source-checkout tests alone do not validate this wheel pairing.
+
+After validation, advance public main to the tested release commit, create and
+push `v1.2.1`, and upload only the exact tested Python wheel using
+`uvx --from twine twine upload <exact-wheel-path>`. Finish by checking a fresh
+`jztree[cuda12]==1.2.1` or `jztree[cuda13]==1.2.1` installation and publishing the
+GitHub release notes. Do not upload or retag the existing CUDA 1.2.0 packages.
+
+## Historical 1.2.0 full release procedure
+
+The instructions below describe the previous full binary release, not the
+Python-only 1.2.1 patch.
 
 Historical source validation (not a v1.2 release sign-off): the selected four-A100 FMM, gradient, simulation, kNN, and FoF checks passed with JAX 0.11.1 using the documented workarounds. This validates that tested source setup, not yet the new release wheels. No release wheels have been built or published as part of preparation.
 

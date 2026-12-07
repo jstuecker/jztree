@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## Version 1.2.1
+
+Python-only update; compatible with the existing `jztree-cu12==1.2.0` and
+`jztree-cu13==1.2.0` backend wheels.
 
 * **Fix:** Reject particle and interaction-list capacities beyond signed int32 at
   trace time; clarify the existing conservative domain-adjustment limit. These
