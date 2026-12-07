@@ -2,7 +2,7 @@ from jztree.jax_ext import jitable
 from typing import Literal
 import numpy as np
 from typing import Tuple
-from dataclasses import replace
+from dataclasses import fields, replace
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
@@ -725,6 +725,10 @@ def _fof_catalogue_from_groups(
     """
     if cfg_cata is None:
         cfg_cata = FofCatalogueConfig()
+    names = {f.name for f in fields(FofCatalogue)}
+    outputs = names if cfg_cata.outputs is None else set(cfg_cata.outputs)
+    if isinstance(cfg_cata.outputs, str) or not outputs <= names:
+        raise ValueError("outputs must be a tuple of FofCatalogue field names or None")
     rank, ndev, axis_name = get_rank_info()
     in_smap = in_shard_map_context()
 
@@ -786,7 +790,7 @@ def _fof_catalogue_from_groups(
     
     cata = FofCatalogue(ngroups=ngroups, count=gr_counts, offset=gr_start)
 
-    if getattr(part, "mass", None) is not None:
+    if outputs - {"ngroups", "count", "offset", "offset_rank"} and getattr(part, "mass", None) is not None:
         part_mass = getattr(part, "mass")
         if part_mass.size == 1: # constant masses
             gr_mass = cata.count * part_mass
@@ -797,33 +801,36 @@ def _fof_catalogue_from_groups(
         part_mass = jnp.array(1., dtype=get_pos(part).dtype)
         gr_mass = cata.count * part_mass
 
-    if getattr(part, "pos", None) is not None:
+    if outputs & {"com_pos", "com_inertia_radius"} and getattr(part, "pos", None) is not None:
         pos0 = get_gr_prop(part.pos[gr_start])
         m_x_pos = sum_particles(wrap_dx(part.pos - pos0[part_gr_idx]) * part_mass[...,None])
         cata.com_pos = wrap_pos((m_x_pos / gr_mass[:,None]) + pos0)
 
-        dx = wrap_dx(part.pos - get_gr_prop(cata.com_pos)[part_gr_idx])
-        m_x_r2 = sum_particles((dx[...,0]**2 + dx[...,1]**2 + dx[...,2]**2) * part_mass)
-        cata.com_inertia_radius = jnp.sqrt(m_x_r2 / gr_mass)
+        if "com_inertia_radius" in outputs:
+            dx = wrap_dx(part.pos - get_gr_prop(cata.com_pos)[part_gr_idx])
+            m_x_r2 = sum_particles((dx[...,0]**2 + dx[...,1]**2 + dx[...,2]**2) * part_mass)
+            cata.com_inertia_radius = jnp.sqrt(m_x_r2 / gr_mass)
 
-    if getattr(part, "vel", None) is not None:
+    if outputs & {"com_vel", "vel_disp"} and getattr(part, "vel", None) is not None:
         vel0 = get_gr_prop(part.vel[gr_start])
         m_x_vel = sum_particles((part.vel - vel0[part_gr_idx]) * part_mass[...,None])
         cata.com_vel = (m_x_vel / gr_mass[:,None]) + vel0
 
-        dv = part.vel - get_gr_prop(cata.com_vel)[part_gr_idx]
-        m_x_v2 = sum_particles((dv[...,0]**2 + dv[...,1]**2 + dv[...,2]**2) * part_mass)
-        cata.vel_disp = jnp.sqrt(m_x_v2 / (3 * gr_mass))
+        if "vel_disp" in outputs:
+            dv = part.vel - get_gr_prop(cata.com_vel)[part_gr_idx]
+            m_x_v2 = sum_particles((dv[...,0]**2 + dv[...,1]**2 + dv[...,2]**2) * part_mass)
+            cata.vel_disp = jnp.sqrt(m_x_v2 / (3 * gr_mass))
 
-    if getattr(part, "v_rad", None) is not None:
+    if outputs & {"v_rad", "v_rad_disp"} and getattr(part, "v_rad", None) is not None:
         sum_v_rad = sum_particles(part.v_rad * part_mass)
         cata.v_rad = sum_v_rad / gr_mass
 
-        dv_rad = part.v_rad - get_gr_prop(cata.v_rad)[part_gr_idx]
-        cata.v_rad_disp = jnp.sqrt(sum_particles(dv_rad**2 * part_mass) / gr_mass)
+        if "v_rad_disp" in outputs:
+            dv_rad = part.v_rad - get_gr_prop(cata.v_rad)[part_gr_idx]
+            cata.v_rad_disp = jnp.sqrt(sum_particles(dv_rad**2 * part_mass) / gr_mass)
 
 
-    if getattr(part, "zplus1", None) is not None:
+    if "scale_factor" in outputs and getattr(part, "zplus1", None) is not None:
         scale_factor = 1 / part.zplus1
         sum_scale_factor = sum_particles(scale_factor * part_mass)
         cata.scale_factor = sum_scale_factor / gr_mass
@@ -833,7 +840,7 @@ def _fof_catalogue_from_groups(
         return x[1:] if len(x) == size_cata+1 else x
     cata = tree_map_by_len(remove_first, cata, len(cata.count))
 
-    return cata
+    return replace(cata, **{name: None for name in names - outputs - {"ngroups"}})
 
 # ------------------------------------------------------------------------------------------------ #
 #                                          User Interface                                          #

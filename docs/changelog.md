@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* **Addition:** `FofCatalogueConfig.outputs` selects returned catalogue fields.
+  `None` keeps all available outputs; `()` keeps only `ngroups`. Unselected fields
+  are `None`, and unnecessary property reductions are skipped. Intermediate
+  masses and means are still computed when needed by selected properties.
+
 ## Version 1.2.0
 
 * **New search and density tools:** {ref}`query_ball <radius-queries-quickstart>` finds all

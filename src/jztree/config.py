@@ -43,6 +43,8 @@ class TreeConfig():
 class FofCatalogueConfig():
     """Config dataclass controlling aspects of friends-of-friends catalogues"""
     npart_min: int = static_field(default=20)
+    # None selects all available fields; ngroups is always returned.
+    outputs: tuple[str, ...] | None = static_field(default=None)
 
 @config_dataclass(slots=True)
 class FofConfig:

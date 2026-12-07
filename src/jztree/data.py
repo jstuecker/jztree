@@ -634,7 +634,8 @@ class FofNodeData():
 class FofCatalogue:
     """Friends-of-friends catalogue data
     
-    Many properties are optional and will be set to None if calculation was lacking data.
+    Properties not selected by FofCatalogueConfig.outputs, or lacking input data, are None.
+    ngroups is always present.
     To allow **jax.jit** compatibility the arrays are generally allocated larger than
     what is actually needed, with :paramref:`ngroups` indicating the filled
     count. You may use :func:`squeeze_catalogue` (outside of **jax.jit**) to obtain 

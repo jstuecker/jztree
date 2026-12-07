@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, fields, replace
 import pytest
 import numpy as np
 import jax
@@ -209,3 +209,45 @@ def test_large_catalogue_accumulation():
     lowered = jax.jit(lambda p, c:
         _fof_catalogue_from_groups(p, c, size_cata=1)).lower(part, counts)
     assert "f64" not in lowered.as_text(), "Catalogue silently promotes float32 arithmetic"
+
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class _CatalogueParticles(ParticleData):
+    v_rad: jax.Array
+    zplus1: jax.Array
+
+
+@pytest.mark.parametrize("outputs", [(), ("mass", "count"),
+    ("com_inertia_radius", "vel_disp", "v_rad_disp", "scale_factor"), ("ngroups", "com_vel")])
+def test_catalogue_output_selection(outputs):
+    """Selection preserves weighted properties even when their intermediates are hidden."""
+    from jztree.fof import _fof_catalogue_from_groups
+    from jztree.config import FofCatalogueConfig
+    x = jnp.arange(8, dtype=jnp.float32)
+    part = _CatalogueParticles(pos=jnp.stack((x, x*0, x*0), -1),
+        vel=jnp.stack((2*x, x*0, x*0), -1), mass=x+1, v_rad=3*x, zplus1=x+1)
+    counts = jnp.array([4, 0, 0, 0, 4, 0, 0, 0], dtype=jnp.int32)
+    def evaluate(cfg):
+        return jax.jit(lambda p: _fof_catalogue_from_groups(p, counts,
+            cfg_cata=cfg, size_cata=2))(part)
+    full = evaluate(FofCatalogueConfig(npart_min=2))
+    selected = evaluate(FofCatalogueConfig(npart_min=2, outputs=outputs))
+    assert int(selected.ngroups) == 2
+    for f in fields(full):
+        value = getattr(selected, f.name)
+        if f.name in outputs or f.name == "ngroups":
+            np.testing.assert_allclose(value, getattr(full, f.name), rtol=2e-6)
+        else:
+            assert value is None
+    # Independent weighted references for properties with hidden means/masses.
+    for i in range(2):
+        xx = np.arange(4*i, 4*i+4, dtype=np.float64)
+        weights = xx+1
+        mean = np.average(xx, weights=weights)
+        variance = np.average((xx-mean)**2, weights=weights)
+        for name, expected in (("com_inertia_radius", np.sqrt(variance)),
+                ("vel_disp", np.sqrt(4*variance/3)), ("v_rad_disp", 3*np.sqrt(variance)),
+                ("scale_factor", np.average(1/(xx+1), weights=weights))):
+            if name in outputs:
+                np.testing.assert_allclose(getattr(selected, name)[i], expected, rtol=2e-6)
