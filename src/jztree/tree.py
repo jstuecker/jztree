@@ -133,6 +133,9 @@ def zsort(pos: jax.Array | Pos) -> Tuple[jax.Array | Pos, jax.Array]:
         through this custom VJP. Use ``distr_zsort.smap(mesh, jit=True)`` for
         distributed sorting.
     """
+    if len(get_pos(pos)) >= 2**31:
+        raise ValueError(f"Particle capacity {len(get_pos(pos))} exceeds the signed int32 limit "
+                         "of 2147483647 (including padding). Use more GPUs or fewer particles.")
     assert get_pos(pos).ndim == 2, "positions must have shape (N,3)"
 
     @jax.custom_vjp
@@ -559,6 +562,9 @@ def distr_zsort(part: Pos, data: Any | None = None, nsamp: int = 1024, equalize:
     #     return zsort(part)[0]
 
     pos = get_pos(part)
+    if len(pos) >= 2**31:
+        raise ValueError(f"Particle capacity {len(pos)} exceeds the signed int32 limit "
+                         "of 2147483647 per rank (including padding). Use more GPUs or fewer particles.")
     numtot = get_num_total(part)
     if numtot >= ndev*len(pos):
         raise ValueError(f"Particles ({numtot}/{ndev*len(pos)}) appear to be not padded... Please"
@@ -610,7 +616,10 @@ def adjust_domain_for_nodesize(partz: Pos, max_node_size: int, dataz: Any | None
     if max_node_size >= ntot*0.5/ndev:
         raise ValueError(f"Topnodes are dangerously large: size={max_node_size} npart={ntot/ndev}\n"
                           "Hint: increase stop_coarsen for more/smaller topnodes.")
-    assert ntot/ndev <= 2**30, "Might get integer overflows..."
+    if ntot/ndev > 2**30:
+        raise ValueError(f"Domain adjustment requires at most {2**30} particles per rank on average "
+                         f"for its int32 indexing; got {ntot}/{ndev} = {ntot/ndev}. "
+                         "Use more GPUs or fewer particles.")
 
     ext_ll, ext_lr, ext_rl, ext_rr = distr_boundary_extend(get_pos(partz), npart=npart)
     npart_l = ext_lr - ext_ll
@@ -945,7 +954,9 @@ def _dense_interaction_list(nnodes: jax.Array, size_nodes: int, size_ilist: int,
     size_ilist: size of the interaction list. (Required at compile time)
     nnodes: actual number of filled nodes (Can be dynamic, used to invalidating unused nodes)
     """
-    assert size_ilist <= 2**31, "Ilist allocation is too large... will get integer overflows"
+    if size_ilist >= 2**31:
+        raise ValueError(f"Interaction-list capacity {size_ilist} exceeds the signed int32 limit "
+                         "of 2147483647. Use more GPUs or reduce alloc_fac_ilist if sufficient.")
 
     dtype = jnp.int32
     nnodes = jnp.asarray(nnodes, dtype=dtype)

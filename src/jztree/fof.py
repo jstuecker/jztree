@@ -42,7 +42,9 @@ def _fof_node2node(
     ) -> Tuple[jax.Array, InteractionList]:
     assert ilist.ispl.shape[0] == spl_parent.shape[0], "Should both correspond to no. of nodes+1"
     assert len(node_data) == len(node_igroup), "Should both correspond to no. of children"
-    assert ilist.isrc.size < 2**31, "So far only int32 supported {ilist_alloc_size/2**31}"
+    if ilist.isrc.size >= 2**31:
+        raise ValueError(f"Interaction-list capacity {ilist.isrc.size} exceeds the signed int32 limit "
+                         "of 2147483647. Use more GPUs or reduce alloc_fac_ilist if sufficient.")
     ilist_ispl = jnp.asarray(ilist.ispl, dtype=jnp.int32)
     ilist_isrc = jnp.asarray(ilist.isrc, dtype=jnp.int32)
     spl_parent = jnp.asarray(spl_parent, dtype=jnp.int32)

@@ -358,3 +358,21 @@ def test_multi_type_leaves_respect_max_size(seed, nsrc, nquery):
         counts = np.diff(spl)
         assert counts.sum() == num
         assert counts.max() <= cfg.max_leaf_size, f"type {itype}: leaf with {counts.max()} particles"
+
+
+@pytest.mark.parametrize("capacity", [2**31, 2**31 + 1])
+def test_int32_capacity_rejection(capacity):
+    """Reject oversized shapes during tracing without allocating their storage."""
+    from jztree.tree import _dense_interaction_list
+
+    with pytest.raises(ValueError, match=f"Particle capacity {capacity}.*signed int32"):
+        jax.eval_shape(zsort, jax.ShapeDtypeStruct((capacity, 3), jnp.float32))
+    with pytest.raises(ValueError, match=f"Interaction-list capacity {capacity}.*signed int32"):
+        jax.eval_shape(lambda: _dense_interaction_list(jnp.int32(1), 1, capacity))
+
+
+def test_int32_interaction_capacity_boundary():
+    from jztree.tree import _dense_interaction_list
+
+    result = jax.eval_shape(lambda: _dense_interaction_list(jnp.int32(1), 1, 2**31 - 1))
+    assert result.isrc.shape == (2**31 - 1,)

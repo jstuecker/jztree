@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **Fix:** Reject particle and interaction-list capacities beyond signed int32 at
+  trace time; clarify the existing conservative domain-adjustment limit. These
+  checks do not provide complete dynamic overflow protection.
+
 * **Addition:** `FofCatalogueConfig.outputs` selects returned catalogue fields.
   `None` keeps all available outputs; `()` keeps only `ngroups`. Unselected fields
   are `None`, and unnecessary property reductions are skipped. Intermediate

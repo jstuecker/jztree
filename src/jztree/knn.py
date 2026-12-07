@@ -102,7 +102,9 @@ def _knn_node2node_ilist(
 
     assert ilist.ispl.shape[0] == spl_parent.shape[0], "Should both correspond to no. of nodes+1"
     assert ilist.isrc.shape == ilist.rad2.shape, "node_ilist and node_ir2list must have the same shape"
-    assert ilist.size() < 2**31, f"Ilist allocation is in overflow danger {ilist.size()/2**31}"
+    if ilist.size() >= 2**31:
+        raise ValueError(f"Interaction-list capacity {ilist.size()} exceeds the signed int32 limit "
+                         "of 2147483647. Use more GPUs or reduce alloc_fac_ilist if sufficient.")
     ilist_ispl = jnp.asarray(ilist.ispl, dtype=jnp.int32)
     ilist_isrc = jnp.asarray(ilist.isrc, dtype=jnp.int32)
     spl_parent = jnp.asarray(spl_parent, dtype=jnp.int32)

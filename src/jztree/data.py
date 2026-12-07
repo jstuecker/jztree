@@ -564,8 +564,8 @@ class InteractionList:
 
 def verify_ilist(ilist: InteractionList):
     if len(ilist.isrc) >= 2**31:
-        raise ValueError("Intercation list allocation too large and may produce integer overflows",
-                         "Hint: Use more GPUs or decrease alloc_fac_ilist (if possible)")
+        raise ValueError(f"Interaction-list capacity {len(ilist.isrc)} exceeds the signed int32 limit "
+                         "of 2147483647. Use more GPUs or reduce alloc_fac_ilist if sufficient.")
     return replace(
         ilist,
         ispl=jnp.asarray(ilist.ispl, dtype=jnp.int32),
