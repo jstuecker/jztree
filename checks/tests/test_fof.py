@@ -218,7 +218,7 @@ class _CatalogueParticles(ParticleData):
     zplus1: jax.Array
 
 
-@pytest.mark.parametrize("outputs", [(), ("mass", "count"),
+@pytest.mark.parametrize("outputs", [(), ("mass",), ("mass", "count"),
     ("com_inertia_radius", "vel_disp", "v_rad_disp", "scale_factor"), ("ngroups", "com_vel")])
 def test_catalogue_output_selection(outputs):
     """Selection preserves weighted properties even when their intermediates are hidden."""
@@ -251,3 +251,15 @@ def test_catalogue_output_selection(outputs):
                 ("scale_factor", np.average(1/(xx+1), weights=weights))):
             if name in outputs:
                 np.testing.assert_allclose(getattr(selected, name)[i], expected, rtol=2e-6)
+
+    # Squeezing must not require count or offset to have been selected.
+    expanded = jax.tree.map(lambda x: jnp.stack((x, x)), selected)
+    squeezed = squeeze_catalogue(expanded)
+    assert int(squeezed.ngroups) == 4
+    for name in outputs:
+        if name != "ngroups":
+            np.testing.assert_allclose(getattr(squeezed, name),
+                                       np.concatenate([getattr(selected, name)]*2), rtol=2e-6)
+    if "mass" in outputs:
+        sorted_cata = jz.data.sort_catalogue(squeezed, by="mass")
+        np.testing.assert_allclose(sorted_cata.mass, np.sort(squeezed.mass)[::-1])

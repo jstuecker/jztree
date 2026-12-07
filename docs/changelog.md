@@ -5,7 +5,8 @@
 * **Addition:** `FofCatalogueConfig.outputs` selects returned catalogue fields.
   `None` keeps all available outputs; `()` keeps only `ngroups`. Unselected fields
   are `None`, and unnecessary property reductions are skipped. Intermediate
-  masses and means are still computed when needed by selected properties.
+  masses and means are still computed when needed by selected properties. Squeezing
+  and sorting by a selected field also work without `count` or `offset`.
 
 ## Version 1.2.0
 
