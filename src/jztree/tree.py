@@ -622,10 +622,11 @@ def adjust_domain_for_nodesize(partz: Pos, max_node_size: int, dataz: Any | None
                          "Use more GPUs or fewer particles.")
 
     ext_ll, ext_lr, ext_rl, ext_rr = distr_boundary_extend(get_pos(partz), npart=npart)
-    npart_l = ext_lr - ext_ll
-    
+    # Size of the boundary node is ext_lr - ext_ll (ext_ll <= 0 reaches into the left neighbour). At the
+    # coarsest levels it spans both full domains, which can exceed int32 (2^30 - (-2^30) = 2^31 at
+    # 2^30 particles/device) and wrap negative. Compare without forming the difference.
     ilvl_max = jnp.max(
-        jnp.where(npart_l <= max_node_size, jnp.arange(len(npart_l), dtype=jnp.int32), -1)
+        jnp.where(ext_lr <= ext_ll + max_node_size, jnp.arange(len(ext_lr), dtype=jnp.int32), -1)
     )
 
     npshift = ext_lr[ilvl_max]
